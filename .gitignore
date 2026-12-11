@@ -5,3 +5,6 @@
 
 # Browser brainstorm drafts
 .superpowers/
+
+# agent session dumps
+codex-session-*.md
