@@ -65,9 +65,16 @@ pub(crate) struct BuiltChunk {
 /// Chunks whose centre lies further than this many tiles from the camera target build their trees with less detail.
 pub(crate) const FAR_TREE_TILES: f32 = 40.0;
 
+/// The bytes to upload for a mesh. wgpu panics when an empty buffer is sliced, which happens when nothing is in view,
+/// so an empty mesh goes up as one triangle with no area.
+fn vertex_bytes(v: &[Vertex]) -> &[u8] {
+    const NOTHING: &[u8] = &[0; 3 * std::mem::size_of::<Vertex>()];
+    if v.is_empty() { NOTHING } else { bytemuck::cast_slice(v) }
+}
+
 /// Build one chunk's meshes and put them on the GPU. Reads the world only, so it can run beside the frame.
 pub(crate) fn build_chunk(device: &wgpu::Device, art: &Art, world: &World, key: (i32, i32), with_terrain: bool, far: bool) -> BuiltChunk {
-    let buffer = |v: &Mesh| (device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&v[..]), usage: wgpu::BufferUsages::VERTEX }), v.len() as u32);
+    let buffer = |v: &Mesh| (device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: vertex_bytes(v), usage: wgpu::BufferUsages::VERTEX }), v.len() as u32);
     let upload = |v: &Mesh| (!v.is_empty()).then(|| buffer(v));
     let (x0, y0) = (key.0 * CHUNK_TILES, key.1 * CHUNK_TILES);
     let (x1, y1) = ((x0 + CHUNK_TILES).min(world.map.w), (y0 + CHUNK_TILES).min(world.map.h));
@@ -917,7 +924,7 @@ impl Renderer {
     }
 
     fn vertex_buffer(&self, v: &[Vertex]) -> wgpu::Buffer {
-        self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(v), usage: wgpu::BufferUsages::VERTEX })
+        self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: vertex_bytes(v), usage: wgpu::BufferUsages::VERTEX })
     }
 
     /// Drop cached scene buffers (call when the world is replaced).
@@ -1027,5 +1034,13 @@ mod capture_tests {
         let data = [1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 0, 7, 8, 9, 255, 10, 11, 12, 255, 0, 0, 0, 0];
         assert_eq!(rgb_rows(&data, 2, 2, 12, false), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
         assert_eq!(rgb_rows(&data, 2, 2, 12, true), [3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10]);
+    }
+}
+
+#[cfg(test)]
+mod vertex_upload_tests {
+    #[test]
+    fn an_empty_mesh_still_uploads_something_to_slice() {
+        assert_eq!(super::vertex_bytes(&[]).len(), 3 * std::mem::size_of::<super::Vertex>());
     }
 }

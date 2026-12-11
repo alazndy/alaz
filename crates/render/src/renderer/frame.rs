@@ -1066,10 +1066,6 @@ impl Renderer {
                 dynamic.wind = wind;
                 me_body = 0..0;
                 v.push(&mut dynamic, world.tick);
-                if dynamic.is_empty() {
-                    // (an empty buffer cannot be bound: one triangle with no area)
-                    dynamic.extend_from_slice(&[bytemuck::Zeroable::zeroed(); 3]);
-                }
             }
             let dyn_buf = self.vertex_buffer(&dynamic);
 
