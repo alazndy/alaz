@@ -4,6 +4,7 @@ use super::*;
 use alaz_sim::caves::{ORE_COAL, ORE_COPPER, ORE_IRON, ORE_TIN};
 use alaz_sim::cave_terrain::CaveTile;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 use super::shapes::{limb, rock, sphere};
 
 /// A ball that shines by itself.
@@ -41,23 +42,65 @@ fn nugget(out: &mut Mesh, c: [f32; 3], r: f32, code: u8, seed: u32) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn collect_cave_entrances(world: &World, bounds: (i32, i32, i32, i32)) -> CaveSection {
-    const REACH: i32 = 6;
-    let (x0, y0, x1, y1) = bounds;
-    let mut section = BTreeMap::new();
-    // Read the same gallery on both sides of a chunk seam, then emit each floor once.
-    for y in (y0 - REACH - 1).max(0)..(y1 + REACH + 1).min(world.map.h) {
-        for x in (x0 - REACH - 1).max(0)..(x1 + REACH + 1).min(world.map.w) {
-            let mut last = None;
-            for mouth in world.map.cave_openings_at(x, y) {
-                if last != Some(mouth.threshold) {
-                    section.extend(world.cave_entrance_section(mouth.threshold, REACH));
-                    last = Some(mouth.threshold);
-                }
-            }
+    let mut scan = EntranceScan::new(world, bounds);
+    loop {
+        if let Some(section) = scan.step(world, None) {
+            return section;
         }
     }
-    section
+}
+
+/// `collect_cave_entrances` in slices: one row of tiles at a time, so a frame can spend a few milliseconds on it and
+/// carry on next frame (scanning a whole view takes hundreds of milliseconds on a big map).
+pub(crate) struct EntranceScan {
+    pub(crate) seed: u64,
+    pub(crate) bounds: (i32, i32, i32, i32),
+    pub(crate) revision: u64,
+    next_y: i32,
+    end_y: i32,
+    section: CaveSection,
+}
+
+impl EntranceScan {
+    const REACH: i32 = 6;
+
+    pub(crate) fn new(world: &World, bounds: (i32, i32, i32, i32)) -> EntranceScan {
+        let (_, y0, _, y1) = bounds;
+        EntranceScan {
+            seed: world.seed,
+            bounds,
+            revision: world.natural_cave_revision(),
+            next_y: (y0 - Self::REACH - 1).max(0),
+            end_y: (y1 + Self::REACH + 1).min(world.map.h),
+            section: BTreeMap::new(),
+        }
+    }
+
+    /// Scans rows until `budget` is spent (None: to the end). Returns the section once every row is done.
+    pub(crate) fn step(&mut self, world: &World, budget: Option<std::time::Duration>) -> Option<CaveSection> {
+        let (x0, _, x1, _) = self.bounds;
+        let started = std::time::Instant::now();
+        // Read the same gallery on both sides of a chunk seam, then emit each floor once.
+        while self.next_y < self.end_y {
+            let y = self.next_y;
+            for x in (x0 - Self::REACH - 1).max(0)..(x1 + Self::REACH + 1).min(world.map.w) {
+                let mut last = None;
+                for mouth in world.map.cave_openings_at(x, y) {
+                    if last != Some(mouth.threshold) {
+                        self.section.extend(world.cave_entrance_section(mouth.threshold, Self::REACH));
+                        last = Some(mouth.threshold);
+                    }
+                }
+            }
+            self.next_y += 1;
+            if budget.is_some_and(|b| started.elapsed() >= b) && self.next_y < self.end_y {
+                return None;
+            }
+        }
+        Some(std::mem::take(&mut self.section))
+    }
 }
 
 pub(crate) type CaveSection = BTreeMap<CaveTile, Option<i16>>;
@@ -66,8 +109,16 @@ pub(crate) type CaveSection = BTreeMap<CaveTile, Option<i16>>;
 /// ground itself, so the hillside leads down into the mouth and the roofed part of the gallery shows as a dark opening.
 pub(crate) type EntranceCarve = BTreeMap<(i32, i32), f32>;
 
+#[cfg(test)]
 pub(crate) fn entrance_carve(world: &World, section: &CaveSection) -> EntranceCarve {
+    entrance_carve_with(world, &real_mouths(world), section)
+}
+
+pub(crate) fn entrance_carve_with(world: &World, mouths: &MouthSet, section: &CaveSection) -> EntranceCarve {
     let mut carve = EntranceCarve::new();
+    if section.is_empty() {
+        return carve;
+    }
     for (&tile, ceiling) in section {
         if ceiling.is_some() {
             continue;
@@ -82,7 +133,7 @@ pub(crate) fn entrance_carve(world: &World, section: &CaveSection) -> EntranceCa
         }
     }
     // The corners along a portal's lip are left carved: the hillside is cut away there and shows a rock face over the opening.
-    let lip: BTreeSet<(i32, i32)> = portal_edges(world, section)
+    let lip: BTreeSet<(i32, i32)> = portal_edges_with(mouths, section)
         .into_iter()
         .flat_map(|(tile, (dx, dy))| {
             let (x, y) = (tile.x + i32::from(dx > 0), tile.y + i32::from(dy > 0));
@@ -127,28 +178,67 @@ const SIDES: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 
 /// This roofed tile is the landing of a cave mouth whose threshold lies in `direction`: a tunnel runs on behind it. (The
 /// sides of a crack in the ground are not mouths and get no portal.)
-fn tunnel_behind(mouths: &BTreeSet<((i32, i32), (i32, i32))>, tile: CaveTile, direction: (i32, i32)) -> bool {
-    mouths.contains(&((tile.x + direction.0, tile.y + direction.1), (tile.x, tile.y)))
+fn tunnel_behind(mouths: &MouthSet, tile: CaveTile, direction: (i32, i32)) -> bool {
+    mouths.contains_key(&((tile.x + direction.0, tile.y + direction.1), (tile.x, tile.y)))
 }
 
 /// The cave mouths the world defines (one per mouth node), as (threshold tile, landing tile). A crack in the ground
 /// has many openings to the surface, but only these are entrances.
-fn real_mouths(world: &World) -> BTreeSet<((i32, i32), (i32, i32))> {
-    (0..world.nodes.len() as u32)
-        .filter_map(|i| world.natural_mouth(i))
-        .map(|m| {
+pub(crate) type MouthSet = BTreeMap<((i32, i32), (i32, i32)), alaz_sim::cave_terrain::CaveMouth>;
+
+fn mouths_in(world: &World, nodes: std::ops::Range<usize>) -> Vec<(((i32, i32), (i32, i32)), alaz_sim::cave_terrain::CaveMouth)> {
+    let start = nodes.start;
+    // (a big world has over a million nodes: the walk is shared out over the cores)
+    par_map(nodes.len(), |i| {
+        world.natural_mouth((start + i) as u32).map(|m| {
             let (lx, ly) = m.landing.xy();
-            ((m.threshold.x, m.threshold.y), (lx as i32, ly as i32))
+            (((m.threshold.x, m.threshold.y), (lx as i32, ly as i32)), m)
         })
-        .collect()
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+#[cfg(test)]
+fn real_mouths(world: &World) -> MouthSet {
+    mouths_in(world, 0..world.nodes.len()).into_iter().collect()
+}
+
+/// `real_mouths` kept between frames. Walking every node of a big world costs tens of milliseconds, so it is done once;
+/// nodes are only ever added at the end, so later calls look at the new ones alone.
+#[derive(Default)]
+pub(crate) struct MouthIndex {
+    seed: u64,
+    scanned: usize,
+    set: Arc<MouthSet>,
+}
+
+impl MouthIndex {
+    pub(crate) fn current(&mut self, world: &World) -> Arc<MouthSet> {
+        if self.seed != world.seed || self.scanned > world.nodes.len() {
+            *self = MouthIndex { seed: world.seed, ..Default::default() };
+        }
+        if self.scanned < world.nodes.len() {
+            let mut set = (*self.set).clone();
+            set.extend(mouths_in(world, self.scanned..world.nodes.len()));
+            self.set = Arc::new(set);
+            self.scanned = world.nodes.len();
+        }
+        Arc::clone(&self.set)
+    }
 }
 
 type PortalEdges = BTreeSet<(CaveTile, (i32, i32))>;
 
 /// The roofed tiles whose edge faces open ground with a tunnel behind: (tile, direction, roof height).
+#[cfg(test)]
 fn portal_edges(world: &World, section: &CaveSection) -> PortalEdges {
+    portal_edges_with(&real_mouths(world), section)
+}
+
+fn portal_edges_with(mouths: &MouthSet, section: &CaveSection) -> PortalEdges {
     let mut edges = BTreeSet::new();
-    let mouths = real_mouths(world);
     for (&tile, &ceiling) in section {
         if ceiling.is_none() {
             continue;
@@ -164,7 +254,7 @@ fn portal_edges(world: &World, section: &CaveSection) -> PortalEdges {
 }
 
 /// The two rock jambs standing at the ends of every run of portal edges.
-fn push_portals(out: &mut Mesh, world: &World, section: &CaveSection, edges: &PortalEdges) {
+fn push_portals(out: &mut Mesh, world: &World, mouths: &MouthSet, section: &CaveSection, edges: &PortalEdges) {
     for &(tile, direction) in edges {
         let Some(Some(roof)) = section.get(&tile) else { continue };
         let along = (-direction.1, direction.0);
@@ -194,8 +284,7 @@ fn push_portals(out: &mut Mesh, world: &World, section: &CaveSection, edges: &Po
     }
     // A mouth whose landing has no roof to hang a lintel on gets a free-standing arch across its threshold.
     let hung: BTreeSet<(i32, i32)> = edges.iter().map(|(tile, _)| (tile.x, tile.y)).collect();
-    for i in 0..world.nodes.len() as u32 {
-        let Some(mouth) = world.natural_mouth(i) else { continue };
+    for &mouth in mouths.values() {
         let (lx, ly) = mouth.landing.xy();
         let threshold = mouth.threshold;
         if hung.contains(&(lx as i32, ly as i32)) || !section.keys().any(|t| t.x == threshold.x && t.y == threshold.y) {
@@ -396,44 +485,85 @@ fn mark_cave_geometry(vertices: &mut [Vertex], light: f32) {
     }
 }
 
-pub(crate) fn build_cave_scene(world: &World, section: &CaveSection, light: &BTreeMap<CaveTile, f32>, flooded: &BTreeSet<CaveTile>) -> Vec<Vertex> {
-    build_scene(world, section, light, flooded, true)
+#[cfg(test)]
+fn build_scene(world: &World, section: &CaveSection, light: &BTreeMap<CaveTile, f32>, flooded: &BTreeSet<CaveTile>, portals: bool) -> Vec<Vertex> {
+    build_scene_with(world, &real_mouths(world), section, light, flooded, portals)
 }
 
-fn build_scene(world: &World, section: &CaveSection, light: &BTreeMap<CaveTile, f32>, flooded: &BTreeSet<CaveTile>, portals: bool) -> Vec<Vertex> {
-    let mut out = Mesh::new();
-    let carve = entrance_carve(world, section);
-    let portal_set = portal_edges(world, section);
-    for (&tile, &ceiling) in section {
-        let light = light.get(&tile).copied().unwrap_or(0.0);
-        push_gallery_tile(&mut out, world, section, &carve, &portal_set, GalleryTile { tile, ceiling, light, flooded: flooded.contains(&tile) });
-        if world.natural_cave_rubble_at(tile) {
-            let start = out.len();
-            let (x, z) = (tile.x as f32, tile.y as f32);
-            for k in 0..7 {
-                let u = |salt| unit(world.seed, tile.x, tile.y, salt + 7 * k);
-                let radius = 0.14 + 0.17 * u(30);
-                let y = f32::from(tile.z) + if k < 4 { 0.12 } else { 0.30 };
-                rock(&mut out, [x + 0.22 + 0.56 * u(31), y, z + 0.22 + 0.56 * u(32)],
-                    [radius, radius * 0.86, radius], [0.38, 0.32, 0.26], (tile.x * 31 + tile.y * 17 + k) as u32);
+#[cfg(test)]
+fn build_scene_with(world: &World, mouths: &MouthSet, section: &CaveSection, light: &BTreeMap<CaveTile, f32>, flooded: &BTreeSet<CaveTile>, portals: bool) -> Vec<Vertex> {
+    let carve = Arc::new(entrance_carve_with(world, mouths, section));
+    let mut job = CaveMeshJob::new(Arc::new(mouths.clone()), Arc::new(section.clone()), Arc::new(light.clone()), flooded.clone(), carve, portals);
+    loop {
+        if let Some(vertices) = job.step(world, None) {
+            return vertices;
+        }
+    }
+}
+
+/// `build_scene_with` in slices: some gallery tiles at a time, so a frame can spend a few milliseconds on it and carry on
+/// next frame (the whole view of a big map takes over a hundred milliseconds).
+pub(crate) struct CaveMeshJob {
+    section: Arc<CaveSection>,
+    tiles: Vec<(CaveTile, Option<i16>)>,
+    next: usize,
+    light: Arc<BTreeMap<CaveTile, f32>>,
+    flooded: BTreeSet<CaveTile>,
+    carve: Arc<EntranceCarve>,
+    portal_set: PortalEdges,
+    portal_tiles: BTreeSet<(i32, i32)>,
+    mouths: Arc<MouthSet>,
+    portals: bool,
+    out: Mesh,
+}
+
+impl CaveMeshJob {
+    pub(crate) fn new(mouths: Arc<MouthSet>, section: Arc<CaveSection>, light: Arc<BTreeMap<CaveTile, f32>>, flooded: BTreeSet<CaveTile>, carve: Arc<EntranceCarve>, portals: bool) -> CaveMeshJob {
+        let portal_set = portal_edges_with(&mouths, &section);
+        let portal_tiles = portal_set.iter().map(|(tile, _)| (tile.x, tile.y)).collect();
+        let tiles = section.iter().map(|(&tile, &ceiling)| (tile, ceiling)).collect();
+        CaveMeshJob { section, tiles, next: 0, light, flooded, carve, portal_set, portal_tiles, mouths, portals, out: Mesh::new() }
+    }
+
+    /// Builds tiles until `budget` is spent (None: to the end). Returns the vertices once every tile is done.
+    pub(crate) fn step(&mut self, world: &World, budget: Option<std::time::Duration>) -> Option<Vec<Vertex>> {
+        let started = std::time::Instant::now();
+        while self.next < self.tiles.len() {
+            let (tile, ceiling) = self.tiles[self.next];
+            self.next += 1;
+            let light = self.light.get(&tile).copied().unwrap_or(0.0);
+            let from = self.out.len();
+            push_gallery_tile(&mut self.out, world, &self.section, &self.carve, &self.portal_set, GalleryTile { tile, ceiling, light, flooded: self.flooded.contains(&tile) });
+            if world.natural_cave_rubble_at(tile) {
+                let start = self.out.len();
+                let (x, z) = (tile.x as f32, tile.y as f32);
+                for k in 0..7 {
+                    let u = |salt| unit(world.seed, tile.x, tile.y, salt + 7 * k);
+                    let radius = 0.14 + 0.17 * u(30);
+                    let y = f32::from(tile.z) + if k < 4 { 0.12 } else { 0.30 };
+                    rock(&mut self.out, [x + 0.22 + 0.56 * u(31), y, z + 0.22 + 0.56 * u(32)],
+                        [radius, radius * 0.86, radius], [0.38, 0.32, 0.26], (tile.x * 31 + tile.y * 17 + k) as u32);
+                }
+                mark_cave_geometry(&mut self.out.verts[start..], light);
             }
-            mark_cave_geometry(&mut out.verts[start..], light);
+            // Nothing of the gallery shows above the hillside: a face that would poke out is pressed down just under the ground.
+            // (The rock of a portal is the one thing that stands proud: its lintel is the hillside's edge over the opening.)
+            for v in &mut self.out.verts[from..] {
+                if self.portal_tiles.contains(&(v.pos[0].floor() as i32, v.pos[2].floor() as i32)) {
+                    continue;
+                }
+                let ground = carved_height(world, &self.carve, v.pos[0], v.pos[2]);
+                v.pos[1] = v.pos[1].min(ground - 0.03);
+            }
+            if budget.is_some_and(|b| started.elapsed() >= b) && self.next < self.tiles.len() {
+                return None;
+            }
         }
-    }
-    // Nothing of the gallery shows above the hillside: a face that would poke out is pressed down just under the ground.
-    // (The rock of a portal is the one thing that stands proud: its lintel is the hillside's edge over the opening.)
-    let portal_tiles: BTreeSet<(i32, i32)> = portal_set.iter().map(|(tile, _)| (tile.x, tile.y)).collect();
-    for v in &mut out.verts {
-        if portal_tiles.contains(&(v.pos[0].floor() as i32, v.pos[2].floor() as i32)) {
-            continue;
+        if self.portals {
+            push_portals(&mut self.out, world, &self.mouths, &self.section, &self.portal_set);
         }
-        let ground = carved_height(world, &carve, v.pos[0], v.pos[2]);
-        v.pos[1] = v.pos[1].min(ground - 0.03);
+        Some(std::mem::take(&mut self.out.verts))
     }
-    if portals {
-        push_portals(&mut out, world, section, &portal_set);
-    }
-    out.verts
 }
 
 /// A burning torch held at (x, z): a stick and a flame that flickers and shrinks as it burns down. `frac` is the
@@ -525,4 +655,40 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn work_spread_over_frames_gives_the_same_scene_as_work_done_at_once() {
+        let world = World::with_size(tag_seed_natural(4, 256), 256, 256);
+        let tile = world.map.natural_cave_mouth(38, 230).unwrap().threshold;
+        let bounds = (tile.x - 8, tile.y - 8, tile.x + 9, tile.y + 9);
+        let whole = collect_cave_entrances(&world, bounds);
+        assert!(!whole.is_empty());
+        // a budget of nothing: every call does one row and stops
+        let mut scan = EntranceScan::new(&world, bounds);
+        let mut calls = 0;
+        let sliced = loop {
+            calls += 1;
+            if let Some(section) = scan.step(&world, Some(std::time::Duration::ZERO)) {
+                break section;
+            }
+        };
+        assert!(calls > 1, "the scan was not cut into slices");
+        assert_eq!(sliced, whole);
+
+        let light = cave_daylight(&world, &whole);
+        let mouths = Arc::new(real_mouths(&world));
+        let at_once = build_scene_with(&world, &mouths, &whole, &light, &BTreeSet::new(), true);
+        let carve = Arc::new(entrance_carve_with(&world, &mouths, &whole));
+        let mut job = CaveMeshJob::new(Arc::clone(&mouths), Arc::new(whole), Arc::new(light), BTreeSet::new(), carve, true);
+        let mut calls = 0;
+        let in_slices = loop {
+            calls += 1;
+            if let Some(vertices) = job.step(&world, Some(std::time::Duration::ZERO)) {
+                break vertices;
+            }
+        };
+        assert!(calls > 1, "the mesh was not cut into slices");
+        assert_eq!(in_slices.len(), at_once.len());
+        assert!(in_slices.iter().zip(&at_once).all(|(a, b)| a.pos == b.pos));
+    }
+
 }

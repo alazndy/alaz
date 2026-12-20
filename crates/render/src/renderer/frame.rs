@@ -2,6 +2,10 @@ use crate::renderer::*;
 use crate::*;
 use alaz_sim::cave_terrain::CaveTile;
 use std::collections::{BTreeMap, BTreeSet};
+/// Most a frame spends scanning a new view for cave mouths (the rest of the scan waits for the next frames).
+const ENTRANCE_SCAN_BUDGET: std::time::Duration = std::time::Duration::from_micros(1500);
+/// The same for building the mesh of the caves in view.
+const CAVE_MESH_BUDGET: std::time::Duration = std::time::Duration::from_micros(2000);
 
 /// Globals slots that hold the swell's six wave phases (the spare `w` of cam, hwin, cam_r and cam_u).
 pub(crate) const WAVE_SLOTS: [usize; 6] = [22, 23, 26, 27, 63, 67];
@@ -27,6 +31,17 @@ pub(super) struct NaturalCaveView {
     flooded: BTreeSet<CaveTile>,
     water_tick: u64,
     mesh: Option<(wgpu::Buffer, u32)>,
+}
+
+/// A cave view being worked out over several frames (see `update_natural_cave`).
+pub(super) struct CavePending {
+    key: CaveSceneKey,
+    entrances: Arc<CaveSection>,
+    floors: Arc<CaveSection>,
+    daylight: Arc<BTreeMap<CaveTile, f32>>,
+    carve: Arc<EntranceCarve>,
+    flooded: BTreeSet<CaveTile>,
+    job: Option<CaveMeshJob>,
 }
 
 #[derive(Clone, Copy)]
@@ -102,6 +117,7 @@ impl Renderer {
     fn update_natural_cave(&mut self, world: &World, bounds: (i32, i32, i32, i32), player_floor: Option<CaveTile>) {
         if !alaz_sim::map::has_natural_caves(world.seed) {
             self.natural_cave_view = None;
+            self.cave_pending = None;
             return;
         }
         let key = CaveSceneKey { seed: world.seed, bounds, player_floor, revision: world.natural_cave_revision() };
@@ -110,31 +126,62 @@ impl Renderer {
         if previous.is_some_and(|v| v.key == key && v.water_tick == water_tick) {
             return;
         }
-
-        let entrances = previous
-            .filter(|v| v.key.seed == key.seed && v.key.bounds == key.bounds && v.key.revision == key.revision)
-            .map_or_else(|| Arc::new(collect_cave_entrances(world, bounds)), |v| Arc::clone(&v.entrances));
-        let floors = if let Some(v) = previous.filter(|v| v.key == key) {
-            Arc::clone(&v.floors)
-        } else if player_floor.is_none() {
-            Arc::clone(&entrances)
-        } else {
-            let section = cave_scene_section(world, &entrances, player_floor);
-            previous.filter(|v| *v.floors == section)
-                .map_or_else(|| Arc::new(section), |v| Arc::clone(&v.floors))
+        // Work on a new view is spread over frames (the scan for mouths, the mesh); the old view stays on screen
+        // meanwhile. With nothing on screen yet (first frame, a jump) it is all done at once.
+        let budget = |b| previous.is_some().then_some(b);
+        let mut pending = match self.cave_pending.take().filter(|p| p.key == key) {
+            Some(p) => p,
+            None => {
+                let reusable = previous.filter(|v| v.key.seed == key.seed && v.key.bounds == key.bounds && v.key.revision == key.revision);
+                let entrances = if let Some(v) = reusable {
+                    Arc::clone(&v.entrances)
+                } else {
+                    let mut scan = self.entrance_scan.take().filter(|s| (s.seed, s.bounds, s.revision) == (key.seed, key.bounds, key.revision)).unwrap_or_else(|| EntranceScan::new(world, bounds));
+                    match scan.step(world, budget(ENTRANCE_SCAN_BUDGET)) {
+                        // (a view whose mouths did not change keeps its Arc: nothing below is worked out again)
+                        Some(section) => previous.filter(|v| v.key.seed == key.seed && *v.entrances == section).map_or_else(|| Arc::new(section), |v| Arc::clone(&v.entrances)),
+                        None => {
+                            self.entrance_scan = Some(scan);
+                            return;
+                        }
+                    }
+                };
+                let floors = if let Some(v) = previous.filter(|v| v.key == key) {
+                    Arc::clone(&v.floors)
+                } else if player_floor.is_none() {
+                    Arc::clone(&entrances)
+                } else {
+                    let section = cave_scene_section(world, &entrances, player_floor);
+                    previous.filter(|v| *v.floors == section)
+                        .map_or_else(|| Arc::new(section), |v| Arc::clone(&v.floors))
+                };
+                let same_floors = previous.filter(|v| v.key.seed == key.seed && Arc::ptr_eq(&v.floors, &floors));
+                let daylight = same_floors.map_or_else(|| Arc::new(cave_daylight(world, &floors)), |v| Arc::clone(&v.daylight));
+                // (the first call walks every node of the world, so it is made while the world loads, not when a cave comes into view)
+                let mouths = self.mouth_index.current(world);
+                let carve = same_floors.map_or_else(|| Arc::new(entrance_carve_with(world, &mouths, &floors)), |v| Arc::clone(&v.carve));
+                let flooded = floors.keys().copied().filter(|&tile| world.natural_cave_flooded(tile)).collect();
+                CavePending { key, entrances, floors, daylight, carve, flooded, job: None }
+            }
         };
-        let same_floors = previous.filter(|v| v.key.seed == key.seed && Arc::ptr_eq(&v.floors, &floors));
-        let daylight = same_floors.map_or_else(|| Arc::new(cave_daylight(world, &floors)), |v| Arc::clone(&v.daylight));
-        let carve = same_floors.map_or_else(|| Arc::new(entrance_carve(world, &floors)), |v| Arc::clone(&v.carve));
-        let flooded = floors.keys().copied().filter(|&tile| world.natural_cave_flooded(tile)).collect();
-        let mesh = if let Some(v) = same_floors.filter(|v| v.key.revision == key.revision && v.flooded == flooded) {
+        let same_floors = previous.filter(|v| v.key.seed == key.seed && Arc::ptr_eq(&v.floors, &pending.floors));
+        let mesh = if let Some(v) = same_floors.filter(|v| v.key.revision == key.revision && v.flooded == pending.flooded) {
             v.mesh.clone()
-        } else if floors.is_empty() {
+        } else if pending.floors.is_empty() {
             None
         } else {
-            let vertices = build_cave_scene(world, &floors, &daylight, &flooded);
-            Some((self.vertex_buffer(&vertices), vertices.len() as u32))
+            let mouths = self.mouth_index.current(world);
+            let (floors, daylight, carve, flooded) = (&pending.floors, &pending.daylight, &pending.carve, &pending.flooded);
+            let job = pending.job.get_or_insert_with(|| CaveMeshJob::new(Arc::clone(&mouths), Arc::clone(floors), Arc::clone(daylight), flooded.clone(), Arc::clone(carve), true));
+            match job.step(world, budget(CAVE_MESH_BUDGET)) {
+                Some(vertices) => Some((self.vertex_buffer(&vertices), vertices.len() as u32)),
+                None => {
+                    self.cave_pending = Some(pending);
+                    return;
+                }
+            }
         };
+        let CavePending { entrances, floors, daylight, carve, flooded, .. } = pending;
         self.natural_cave_view = Some(NaturalCaveView { key, entrances, floors, daylight, carve, flooded, water_tick, mesh });
     }
 }
@@ -413,15 +460,18 @@ impl Renderer {
         let origin = |v: f32| ((v - HWIN as f32 / 2.0) / 64.0).round() as i32 * 64;
         let (hx, hy) = (origin(cam.target.x), origin(cam.target.z));
         let height_key = (world.seed, hx, hy);
+        let t_hw = std::time::Instant::now();
+        let hw_rebuilt = self.height_at != Some(height_key);
         if self.height_at != Some(height_key) {
             let shore = shore_field(world, hx, hy);
-            let data: Vec<f32> = (0..HWIN as i32 * HWIN as i32)
-                .flat_map(|i| {
-                    let (tx, ty) = (hx + i % HWIN as i32, hy + i / HWIN as i32);
-                    let (warm, wet) = alaz_sim::climate(world.seed, tx, ty);
-                    [alaz_sim::elevation_mm(world.seed, tx, ty) as f32 / 1000.0, warm as f32 / 1000.0, wet as f32 / 1000.0, shore[i as usize]]
-                })
-                .collect();
+            let data: Vec<f32> = crate::mesh::par_map((HWIN * HWIN) as usize, |i| {
+                let (tx, ty) = (hx + i as i32 % HWIN as i32, hy + i as i32 / HWIN as i32);
+                let (warm, wet) = alaz_sim::climate(world.seed, tx, ty);
+                [alaz_sim::elevation_mm(world.seed, tx, ty) as f32 / 1000.0, warm as f32 / 1000.0, wet as f32 / 1000.0, shore[i]]
+            })
+            .into_iter()
+            .flatten()
+            .collect();
             self.queue.write_texture(
                 self.height_tex.as_image_copy(),
                 bytemuck::cast_slice(&data),
@@ -429,19 +479,21 @@ impl Renderer {
                 wgpu::Extent3d { width: HWIN, height: HWIN, depth_or_array_layers: 1 },
             );
             // and what ground each tile of the window wears
-            let tiles: Vec<f32> = (0..HWIN as i32 * HWIN as i32)
-                .flat_map(|i| {
-                    let (tx, ty) = (hx + i % HWIN as i32, hy + i / HWIN as i32);
+            let art = &self.art;
+            let tiles: Vec<f32> = crate::mesh::par_map((HWIN * HWIN) as usize, |i| {
+                    let (tx, ty) = (hx + i as i32 % HWIN as i32, hy + i as i32 / HWIN as i32);
                     let mut t = world.map.terrain(tx, ty).unwrap_or(Terrain::Water);
                     // the gravel of a ford wears the stone ground: grey pebbles in the stream, not a bar of sand
                     if t == Terrain::Sand && alaz_sim::map::is_ford_gravel(&world.map, tx, ty) {
                         t = Terrain::Rock;
                     }
                     let h = (alaz_sim::rng::hash2(world.seed ^ 0x7772, tx, ty) >> 20) as u32;
-                    let s = tile_spr(&self.art, t, h);
+                    let s = tile_spr(art, t, h);
                     let k = if t == Terrain::Water { water_flow_code(alaz_sim::map::current_mm(&world.map, tx, ty)) } else { tile_shade(world, tx, ty) };
                     [s.x as f32, s.y as f32, t as u8 as f32, k]
                 })
+                .into_iter()
+                .flatten()
                 .collect();
             self.queue.write_texture(
                 self.tile_tex.as_image_copy(),
@@ -458,8 +510,11 @@ impl Renderer {
             self.surf_key = None;
             self.surf_on = false;
         }
+        if hw_rebuilt { spike("height_window", t_hw); }
+        let t_cs = std::time::Instant::now();
         self.apply_cave_carve(world, hx, hy);
         self.update_surfaces(world, hx, hy, (cam.target.x as i32, cam.target.z as i32));
+        spike("carve+surfaces", t_cs);
         let mut g = [0f32; 164];
         g[..16].copy_from_slice(&snap_cam.view_proj(1.0).to_cols_array());
         // the sun crosses the sky from morning (east, +x) to evening (west); at night a weak moon casts from above
@@ -1068,7 +1123,6 @@ impl Renderer {
                 v.push(&mut dynamic, world.tick);
             }
             let dyn_buf = self.vertex_buffer(&dynamic);
-
             let t_scene = std::time::Instant::now();
             let mut enc = self.device.create_command_encoder(&Default::default());
             self.bake.encode(&mut enc, &self.queue, &self.bake_pipeline, &jobs, self.prof.as_ref().and_then(|p| p.writes(7)));
@@ -1325,13 +1379,16 @@ impl Renderer {
             self.queue.present(frame);
             // the workers have had the whole frame; what they made shows from the next one
             let t = std::time::Instant::now();
+            let n_handles = handles.len();
             for h in handles {
                 take_built!(h.join().expect("chunk worker"));
             }
+            if n_handles > 0 { spike("join_chunks", t); }
             build_ms += t.elapsed().as_secs_f64() * 1000.0;
         });
         self.stats.chunks_built += built as u64;
         self.stats.build_ms += build_ms;
+        spike("RENDER_TOTAL", t_start);
     }
 }
 
@@ -1384,3 +1441,15 @@ mod water_tests {
         assert!(water_beside(&map, inland.0 as f32 + 0.5, inland.1 as f32 + 0.5).is_none());
     }
 }
+
+/// Dev aid (`ALAZ_SPIKES=1`): names a step of the frame that took over 4 ms.
+fn spike(what: &str, since: std::time::Instant) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("ALAZ_SPIKES").is_some()) {
+        let ms = since.elapsed().as_secs_f64() * 1000.0;
+        if ms > 4.0 {
+            eprintln!("[spike] {what}: {ms:.1} ms");
+        }
+    }
+}
+

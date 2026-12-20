@@ -336,6 +336,7 @@ ALAZ_CAVE_SLICE_DIR=/tmp/alaz-cave-preview ALAZ_CAVE_SEED=42 \
 |---|---|
 | `ALAZ_BENCH=30 ALAZ_NOVSYNC=1` | Performans ölçümü: kare, çizim ve sim süreleri |
 | `ALAZ_PERF=1` | 5 saniyede bir performans dökümü |
+| `ALAZ_SPIKES=1` | 4 ms'yi aşan kare adımlarını (yükseklik penceresi, chunk işçilerini bekleme, kare toplamı) `[spike]` satırı olarak yazar |
 | `WGPU_BACKEND=dx12` (ya da `vulkan`, `gl`) | Grafik arayüzünü seçer. Oyun açılırken sessizce kapanıyorsa (bazı Intel Vulkan sürücüleri çöker) `dx12` dene. Çökme iletisi ve oyun logu veri klasöründeki `crash.txt` ve `game.log` dosyalarına yazılır ([Geri bildirim](#geri-bildirim)) |
 | `ALAZ_FEEDBACK_URL=http://localhost:3000` | Raporları başka bir siteye gönderir. Yalnız `https` ya da bu bilgisayara `http`; başka bir adreste raporlar bekletilir |
 | `ALAZ_DEMO_AT=coast\|swim\|forest\|peak\|…` | Gösteri sahnesinde yeri seçer |

@@ -296,6 +296,9 @@ pub struct Renderer {
     pub(crate) cloud_off: [f32; 2],
     /// World-space gallery geometry around visible openings and the current underground floor.
     natural_cave_view: Option<frame::NaturalCaveView>,
+    entrance_scan: Option<crate::mesh::EntranceScan>,
+    cave_pending: Option<frame::CavePending>,
+    mouth_index: crate::mesh::MouthIndex,
     /// The local roof opening used by the previous frame and by pointer selection.
     surface_cutaway: Option<frame::SurfaceCutaway>,
     /// The torch's strength as drawn (it eases toward the sim's value, so a dying torch dims instead of jumping).
@@ -617,6 +620,9 @@ impl Renderer {
             shadow_dir: [0.0, 1.0, 0.0],
             cloud_off: [0.0, 0.0],
             natural_cave_view: None,
+            entrance_scan: None,
+            cave_pending: None,
+            mouth_index: Default::default(),
             surface_cutaway: None,
             cave_light: 0.0,
             prof,
@@ -931,6 +937,8 @@ impl Renderer {
     pub fn reset_scene(&mut self) {
         self.chunks.clear();
         self.natural_cave_view = None;
+        self.entrance_scan = None;
+        self.cave_pending = None;
         self.wild_track_steps.clear();
         self.wild_tracks.clear();
     }

@@ -3,18 +3,33 @@ use super::*;
 pub(crate) const HWIN: u32 = 256;
 
 /// Distance from the centre of each tile to the shore, positive in water.
+/// `(0..n).map(f).collect()` with the work shared out over the cores, for pure and heavy per-tile work that has to be
+/// done within one frame (the threads are joined before it returns).
+pub(crate) fn par_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(1, |c| c.get()).min(8);
+    if threads <= 1 || n < 4096 {
+        return (0..n).map(f).collect();
+    }
+    let band = n.div_ceil(threads);
+    let f = &f;
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..n).step_by(band).map(|a| scope.spawn(move || (a..(a + band).min(n)).map(f).collect::<Vec<_>>())).collect();
+        handles.into_iter().flat_map(|h| h.join().expect("band worker")).collect()
+    })
+}
+
 pub(crate) fn shore_field(world: &World, hx: i32, hy: i32) -> Vec<f32> {
     shore_distances(hx, hy, |tx, ty| world.map.terrain(tx, ty).is_none_or(|t| t == Terrain::Water))
 }
 
-fn shore_distances(hx: i32, hy: i32, wet: impl Fn(i32, i32) -> bool) -> Vec<f32> {
+fn shore_distances(hx: i32, hy: i32, wet: impl Fn(i32, i32) -> bool + Sync) -> Vec<f32> {
     // Compute the whole distance range outside the window as well so that shifting it never moves the shore.
     const PAD: i32 = 6;
     const CAP: f32 = PAD as f32 - 0.5;
     let size = HWIN as i32;
     let n = size + 2 * PAD;
     let mut d = vec![CAP; (n * n) as usize];
-    let water: Vec<bool> = (0..n * n).map(|i| wet(hx - PAD + i % n, hy - PAD + i / n)).collect();
+    let water: Vec<bool> = par_map((n * n) as usize, |i| wet(hx - PAD + i as i32 % n, hy - PAD + i as i32 / n));
     let idx = |x: i32, y: i32| (y * n + x) as usize;
     for y in 0..n {
         for x in 0..n {
