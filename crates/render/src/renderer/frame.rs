@@ -394,6 +394,8 @@ impl Renderer {
         mut hud: impl FnMut(&egui::Context),
     ) {
         let t_start = std::time::Instant::now();
+        // the copies of what the workers made last frame go out first: this frame draws it
+        self.uploader.flush();
         self.hot_reload_poll();
         self.assets_poll();
         let frame = match self.surface.get_current_texture() {
@@ -721,7 +723,7 @@ impl Renderer {
         let mut built = 0;
         macro_rules! take_built {
             ($b:expr) => {{
-                let b: BuiltChunk = $b;
+                let b: BuiltChunk = upload_chunk($b, &self.arena, &mut self.uploader);
                 let old = self.chunks.remove(&b.key);
                 self.chunk_gen += 1;
                 let terrain = b.terrain.or_else(|| old.and_then(|c| c.terrain));
@@ -729,13 +731,13 @@ impl Renderer {
                 built += 1;
             }};
         }
-        let (device, art_ref) = (self.device.clone(), Arc::clone(&self.art));
+        let art_ref = Arc::clone(&self.art);
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
             for &(key, with_terrain, far) in &wanted {
                 handles.push({
-                let (device, art) = (device.clone(), Arc::clone(&art_ref));
-                scope.spawn(move || build_chunk(&device, &art, world, key, with_terrain, far))
+                let art = Arc::clone(&art_ref);
+                scope.spawn(move || build_chunk(&art, world, key, with_terrain, far))
             });
             }
             if first_frame {
@@ -743,6 +745,8 @@ impl Renderer {
                 for h in handles.drain(..) {
                     take_built!(h.join().expect("chunk worker"));
                 }
+                // (the first picture is drawn at once: the copies must be sent before it)
+                self.uploader.flush();
                 build_ms += t.elapsed().as_secs_f64() * 1000.0;
             }
             if self.chunks.len() > MAX_CACHED_CHUNKS {
@@ -1145,9 +1149,9 @@ impl Renderer {
                 pass.set_bind_group(0, Some(&self.shadow_bind_group), &[]);
                 for key in visible.iter().filter(|_| self.view.is_none()) {
                     let Some(c) = self.chunks.get(key) else { continue };
-                    if let Some((b, n)) = &c.nodes {
-                        pass.set_vertex_buffer(0, b.slice(..));
-                        pass.draw(0..*n, 0..1);
+                    if let Some(m) = &c.nodes {
+                        pass.set_vertex_buffer(0, m.slice());
+                        pass.draw(0..m.count, 0..1);
                     }
                 }
             }
@@ -1220,15 +1224,15 @@ impl Renderer {
                             let mut baked = None;
                             for key in &visible {
                                 let Some(c) = self.chunks.get(key) else { continue };
-                                if let Some((b, n)) = &c.terrain {
+                                if let Some(m) = &c.terrain {
                                     let ready = self.bake.ready(*key);
                                     if baked != Some(ready) {
                                         pass.set_pipeline(if ready { &self.ground_pipeline } else { &self.ground_live_pipeline });
                                         baked = Some(ready);
                                     }
-                                    pass.set_vertex_buffer(0, b.slice(..));
-                                    pass.draw(0..*n, 0..1);
-                                    verts += *n as u64;
+                                    pass.set_vertex_buffer(0, m.slice());
+                                    pass.draw(0..m.count, 0..1);
+                                    verts += m.count as u64;
                                 }
                             }
                         }
@@ -1236,10 +1240,10 @@ impl Renderer {
                             pass.set_pipeline(&self.tri_pipeline);
                             for key in visible.iter().filter(|_| self.view.is_none()) {
                                 let Some(c) = self.chunks.get(key) else { continue };
-                                for (b, n) in c.nodes.iter().chain(c.decor.iter().filter(|_| decor_shown)) {
-                                    pass.set_vertex_buffer(0, b.slice(..));
-                                    pass.draw(0..*n, 0..1);
-                                    verts += *n as u64;
+                                for m in c.nodes.iter().chain(c.decor.iter().filter(|_| decor_shown)) {
+                                    pass.set_vertex_buffer(0, m.slice());
+                                    pass.draw(0..m.count, 0..1);
+                                    verts += m.count as u64;
                                 }
                             }
                         }
@@ -1375,9 +1379,7 @@ impl Renderer {
             if std::mem::take(&mut self.capture_wanted) {
                 self.captured = self.read_frame(&frame.texture, win_w, win_h);
             }
-            self.window.pre_present_notify();
-            self.queue.present(frame);
-            // the workers have had the whole frame; what they made shows from the next one
+            // the workers have had the whole frame; what they made shows from the next one (see `uploader.flush` at the top)
             let t = std::time::Instant::now();
             let n_handles = handles.len();
             for h in handles {
@@ -1385,6 +1387,8 @@ impl Renderer {
             }
             if n_handles > 0 { spike("join_chunks", t); }
             build_ms += t.elapsed().as_secs_f64() * 1000.0;
+            self.window.pre_present_notify();
+            self.queue.present(frame);
         });
         self.stats.chunks_built += built as u64;
         self.stats.build_ms += build_ms;

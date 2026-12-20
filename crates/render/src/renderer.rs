@@ -1,3 +1,4 @@
+use crate::arena::{ChunkUploader, GpuMesh, VertexArena};
 use crate::bake::GroundBake;
 use crate::mesh::*;
 use crate::prof::GpuProf;
@@ -34,10 +35,10 @@ pub(crate) struct Fall {
 }
 
 pub(crate) struct Chunk {
-    pub(crate) terrain: Option<(wgpu::Buffer, u32)>,
-    pub(crate) nodes: Option<(wgpu::Buffer, u32)>,
+    pub(crate) terrain: Option<GpuMesh>,
+    pub(crate) nodes: Option<GpuMesh>,
     /// Grass, flowers, pebbles: too small to show in the sun's shadow map, so they are kept apart and not cast.
-    pub(crate) decor: Option<(wgpu::Buffer, u32)>,
+    pub(crate) decor: Option<GpuMesh>,
     pub(crate) nodes_version: (u64, u64),
     /// What had been seen when the nodes were built (unknown things look plain).
     pub(crate) seen: (u128, u128),
@@ -52,9 +53,9 @@ pub(crate) struct Chunk {
 pub(crate) struct BuiltChunk {
     pub(crate) key: (i32, i32),
     /// None where the chunk already had its ground (that mesh does not change).
-    pub(crate) terrain: Option<(wgpu::Buffer, u32)>,
-    pub(crate) nodes: Option<(wgpu::Buffer, u32)>,
-    pub(crate) decor: Option<(wgpu::Buffer, u32)>,
+    pub(crate) terrain: Option<GpuMesh>,
+    pub(crate) nodes: Option<GpuMesh>,
+    pub(crate) decor: Option<GpuMesh>,
     pub(crate) nodes_version: (u64, u64),
     pub(crate) seen: (u128, u128),
     pub(crate) level: u8,
@@ -72,26 +73,49 @@ fn vertex_bytes(v: &[Vertex]) -> &[u8] {
     if v.is_empty() { NOTHING } else { bytemuck::cast_slice(v) }
 }
 
-/// Build one chunk's meshes and put them on the GPU. Reads the world only, so it can run beside the frame.
-pub(crate) fn build_chunk(device: &wgpu::Device, art: &Art, world: &World, key: (i32, i32), with_terrain: bool, far: bool) -> BuiltChunk {
-    let buffer = |v: &Mesh| (device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: vertex_bytes(v), usage: wgpu::BufferUsages::VERTEX }), v.len() as u32);
-    let upload = |v: &Mesh| (!v.is_empty()).then(|| buffer(v));
+/// One chunk's meshes as a worker leaves them: in memory, not yet on the GPU.
+pub(crate) struct RawChunk {
+    key: (i32, i32),
+    terrain: Option<Mesh>,
+    nodes: Mesh,
+    decor: Mesh,
+    nodes_version: (u64, u64),
+    seen: (u128, u128),
+    level: u8,
+    far: bool,
+}
+
+/// Build one chunk's meshes. Reads the world only, so it can run beside the frame.
+pub(crate) fn build_chunk(art: &Art, world: &World, key: (i32, i32), with_terrain: bool, far: bool) -> RawChunk {
     let (x0, y0) = (key.0 * CHUNK_TILES, key.1 * CHUNK_TILES);
     let (x1, y1) = ((x0 + CHUNK_TILES).min(world.map.w), (y0 + CHUNK_TILES).min(world.map.h));
     let terrain = with_terrain.then(|| {
         let mut v = Mesh::new();
         build_terrain(&mut v, art, world, (x0, y0, x1, y1));
-        buffer(&v)
+        v
     });
-    let mut v = Mesh::fixed();
-    build_decor(&mut v, world, (x0, y0, x1, y1));
-    pre_lift(world, &mut v);
-    let decor = upload(&v);
-    let mut v = Mesh::fixed();
-    build_nodes(&mut v, world, (x0, y0, x1, y1), world.perception_level(), if far { TreeDetail::Far } else { TreeDetail::Full });
-    pre_lift(world, &mut v);
-    let nodes = upload(&v);
-    BuiltChunk { key, terrain, nodes, decor, nodes_version: world.node_stamp(x0, y0), seen: world.seen_bits(), level: world.perception_level(), far }
+    let mut decor = Mesh::fixed();
+    build_decor(&mut decor, world, (x0, y0, x1, y1));
+    pre_lift(world, &mut decor);
+    let mut nodes = Mesh::fixed();
+    build_nodes(&mut nodes, world, (x0, y0, x1, y1), world.perception_level(), if far { TreeDetail::Far } else { TreeDetail::Full });
+    pre_lift(world, &mut nodes);
+    RawChunk { key, terrain, nodes, decor, nodes_version: world.node_stamp(x0, y0), seen: world.seen_bits(), level: world.perception_level(), far }
+}
+
+/// Puts a chunk's meshes in the vertex arena. The copies go out with `ChunkUploader::flush`, before the next draw.
+pub(crate) fn upload_chunk(raw: RawChunk, arena: &VertexArena, uploader: &mut ChunkUploader) -> BuiltChunk {
+    let mut put = |v: &Mesh| {
+        let bytes = vertex_bytes(v);
+        let mesh = arena.alloc(bytes.len() as u64, v.len() as u32);
+        uploader.write(&mesh, bytes);
+        mesh
+    };
+    // (a mesh with nothing in it is left out, except the ground, which is always there: see `vertex_bytes`)
+    let terrain = raw.terrain.as_ref().map(&mut put);
+    let nodes = (!raw.nodes.is_empty()).then(|| put(&raw.nodes));
+    let decor = (!raw.decor.is_empty()).then(|| put(&raw.decor));
+    BuiltChunk { key: raw.key, terrain, nodes, decor, nodes_version: raw.nodes_version, seen: raw.seen, level: raw.level, far: raw.far }
 }
 
 /// The sun's shadow of what stands still (chunk models), kept between frames. It is drawn into a box 1.5 times as
@@ -190,6 +214,9 @@ pub struct Renderer {
     pub(crate) surface: wgpu::Surface<'static>,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
+    /// Where the chunk meshes live, and how they get there (see `arena`).
+    pub(crate) arena: VertexArena,
+    pub(crate) uploader: ChunkUploader,
     pub(crate) config: wgpu::SurfaceConfiguration,
     pub(crate) depth: wgpu::TextureView,
     pub(crate) scene: wgpu::TextureView,
@@ -569,11 +596,16 @@ impl Renderer {
         );
         let egui_renderer = egui_wgpu::Renderer::new(&device, config.format, egui_wgpu::RendererOptions::default());
 
+        let arena = VertexArena::new(&device);
+        let uploader = ChunkUploader::new(&device, &queue);
+
         Self {
             window,
             surface,
             device,
             queue,
+            arena,
+            uploader,
             config,
             depth,
             scene,

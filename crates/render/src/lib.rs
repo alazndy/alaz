@@ -4,6 +4,7 @@
 //! small picture of whole texels (16 per metre), which is then enlarged by a whole number of screen pixels.
 
 pub mod assets;
+mod arena;
 mod bake;
 mod camera;
 mod export;
