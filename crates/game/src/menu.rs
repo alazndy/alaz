@@ -861,6 +861,14 @@ impl Menu {
                 crate::gfxcfg::set_prefs(prefs);
                 ui.label(egui::RichText::new("Kenarlıksız tam ekran. F11 tuşu da açıp kapatır.").small().color(note));
                 ui.add_space(6.0);
+                section(ui, "Otomatik kalite");
+                let mut prefs = crate::gfxcfg::prefs();
+                let mut auto = usize::from(prefs.fixed_quality);
+                segmented(ui, "gfx_auto", &["Açık", "Kapalı"], &mut auto);
+                prefs.fixed_quality = auto == 1;
+                crate::gfxcfg::set_prefs(prefs);
+                ui.label(egui::RichText::new("Açıkken oyun uzun süre takılırsa gölge, süs ve piksel inceliği kendiliğinden düşer. Aşağıda seçtiğinin altına iner, üstüne çıkmaz.").small().color(note));
+                ui.add_space(6.0);
                 ui.label(egui::RichText::new("Zayıf bir ekran kartında oyun takılırsa daha hafif bir ayar seç. Hemen uygulanır.").small().color(note));
                 ui.add_space(8.0);
                 section(ui, "Piksel inceliği");

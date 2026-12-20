@@ -16,6 +16,8 @@ static PREFS_DIRTY: AtomicBool = AtomicBool::new(false);
 pub struct Prefs {
     pub volumes: crate::audio::Volumes,
     pub fullscreen: bool,
+    /// The player turned the automatic quality off (it is on unless the file says otherwise).
+    pub fixed_quality: bool,
 }
 
 /// The settings in `pairs` (ui.cfg lines); anything missing or unreadable keeps its default.
@@ -29,6 +31,7 @@ fn parse_prefs(pairs: &[(String, String)]) -> Prefs {
             "ambience" => p.volumes.ambience = num().unwrap_or(p.volumes.ambience),
             "music" => p.volumes.music = num().unwrap_or(p.volumes.music),
             "fullscreen" => p.fullscreen = v == "1",
+            "auto_quality" => p.fixed_quality = v == "0",
             _ => {}
         }
     }
@@ -44,7 +47,7 @@ fn render_cfg(zoom: Option<f32>, q: Quality, p: Prefs) -> String {
     }
     out += &format!("pixels={}\nshadows={}\ndecor={}\n", q.pixels.key(), q.shadows.key(), q.decor as u8);
     let v = p.volumes;
-    out += &format!("volume={:.2}\nsfx={:.2}\nambience={:.2}\nmusic={:.2}\nfullscreen={}\n", v.master, v.effects, v.ambience, v.music, p.fullscreen as u8);
+    out += &format!("volume={:.2}\nsfx={:.2}\nambience={:.2}\nmusic={:.2}\nfullscreen={}\nauto_quality={}\n", v.master, v.effects, v.ambience, v.music, p.fullscreen as u8, !p.fixed_quality as u8);
     out
 }
 
@@ -123,6 +126,7 @@ pub fn take_change() -> Option<Quality> {
 pub const PIXEL_NAMES: [(PixelDetail, &str); 2] = [(PixelDetail::Fine, "İnce"), (PixelDetail::Coarse, "Kaba")];
 pub const SHADOW_NAMES: [(ShadowQuality, &str); 3] = [(ShadowQuality::High, "Yüksek"), (ShadowQuality::Low, "Düşük"), (ShadowQuality::Off, "Kapalı")];
 pub const DECOR_NAMES: [(bool, &str); 2] = [(true, "Açık"), (false, "Kapalı")];
+pub const AUTO_NAMES: [(bool, &str); 2] = [(true, "Açık"), (false, "Kapalı")];
 
 /// The settings panel for the help tab, beside the interface size.
 pub fn controls(ui: &mut egui::Ui) {
@@ -131,6 +135,16 @@ pub fn controls(ui: &mut egui::Ui) {
     let row = |ui: &mut egui::Ui, label: &str, hint: &str| {
         ui.label(label).on_hover_text(hint);
     };
+    let mut p = prefs();
+    ui.horizontal(|ui| {
+        row(ui, "Otomatik kalite", "Ekran kartı yetişemezse gölge, süs ve piksel inceliği kendiliğinden düşer. Senin seçtiğinin altına iner, üstüne çıkmaz");
+        for (v, name) in AUTO_NAMES {
+            if ui.add(egui::Button::new(name).selected(p.fixed_quality != v)).clicked() {
+                p.fixed_quality = !v;
+            }
+        }
+    });
+    set_prefs(p);
     ui.horizontal(|ui| {
         row(ui, "Piksel inceliği", "Kaba: daha az piksel, zayıf ekran kartları için");
         for (v, name) in PIXEL_NAMES {
@@ -169,7 +183,7 @@ mod prefs_tests {
 
     #[test]
     fn what_is_written_is_read_back() {
-        let p = Prefs { volumes: Volumes { master: 0.4, effects: 0.8, ambience: 0.0, music: 0.65 }, fullscreen: true };
+        let p = Prefs { volumes: Volumes { master: 0.4, effects: 0.8, ambience: 0.0, music: 0.65 }, fullscreen: true, fixed_quality: true };
         let text = render_cfg(Some(1.1), Quality::default(), p);
         assert_eq!(parse_prefs(&pairs(&text)), p);
         assert!(text.contains("zoom=1.10") && text.contains("pixels="), "the graphics lines are still written");
@@ -192,7 +206,7 @@ mod prefs_tests {
 
     #[test]
     fn a_graphics_change_does_not_wipe_the_sound_settings() {
-        let p = Prefs { volumes: Volumes { master: 0.3, ..Volumes::default() }, fullscreen: true };
+        let p = Prefs { volumes: Volumes { master: 0.3, ..Volumes::default() }, fullscreen: true, fixed_quality: false };
         let mut q = Quality::default();
         q.decor = !q.decor;
         let text = render_cfg(None, q, p);
