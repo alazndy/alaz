@@ -68,7 +68,7 @@ fn steps(w: &World, me: &alaz_sim::world::Agent, binds: &Keybinds) -> Vec<Step> 
     let (sx, sy) = w.spawn_mm;
     let moved = (me.x - sx).pow(2) + (me.y - sy).pow(2) > 6_000 * 6_000;
     let built = |kind: BuildingKind| w.buildings.iter().any(|b| b.kind == kind);
-    vec![
+    let mut list = vec![
         Step { title: "Yürü, etrafa bak", how: format!("{}{}{}{} ile yürü, fareyle bak. Koşmak: {}.", k(Action::MoveUp), k(Action::MoveLeft), k(Action::MoveDown), k(Action::MoveRight), k(Action::Sprint)), done: moved },
         // the same order as the goal line at the top and as the recipes open up
         Step { title: "İki taş topla", how: "Yerdeki taşa sağ tıkla. İmleç üstündeyken adı yazar.".into(), done: w.has_seen(ItemKind::Stone) },
@@ -80,7 +80,10 @@ fn steps(w: &World, me: &alaz_sim::world::Agent, binds: &Keybinds) -> Vec<Step> 
         Step { title: "Ateş yak", how: format!("İnşa sekmesinden ({}) kamp ateşi kur. Ateş ısıtır ve kurtları uzak tutar.", k(Action::Build)), done: built(BuildingKind::Campfire) },
         Step { title: "Ye ve iç", how: "Yemiş topla; alttaki çubuktan Ye ve Su iç düğmelerini kullan.".into(), done: w.has_seen(ItemKind::Berries) },
         Step { title: "Barınak kur", how: "Gece soğuk olur: ateşin yanına bir barınak kur.".into(), done: built(BuildingKind::Shelter) },
-    ]
+    ];
+    // whoever already picked up a stone has looked around: the list must not send them back to walking
+    list[0].done |= list[1..].iter().any(|s| s.done);
+    list
 }
 
 impl Story {
@@ -274,6 +277,19 @@ mod tests {
         assert!(h.query_by_label_contains("Çok eskiden").is_none());
         assert!(h.query_by_label_contains("İlk adımlar 0/10").is_some() || h.query_by_label_contains("İlk adımlar  0/10").is_some());
         assert!(h.query_by_label_contains("Yürü, etrafa bak").is_some());
+    }
+
+    #[test]
+    fn picking_up_a_stone_counts_as_having_looked_around() {
+        let mut w = world();
+        let me = w.agents[0].clone();
+        let binds = Keybinds::default();
+        let list = steps(&w, &me, &binds);
+        assert!(!list[0].done && !list[1].done);
+        w.mark_seen(ItemKind::Stone);
+        let list = steps(&w, &me, &binds);
+        assert!(list[0].done && list[1].done, "the walking step is not left as the current one");
+        assert_eq!(list.iter().position(|s| !s.done), Some(2));
     }
 
     #[test]

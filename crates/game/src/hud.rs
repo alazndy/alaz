@@ -505,7 +505,7 @@ pub fn event_hint(e: &Event, w: &World, me: AgentId) -> Option<String> {
             Reject::NotLearned => "Bunu henüz bilmiyorsun.".into(),
             Reject::NoMaterials => "Malzeme yetmiyor.".into(),
             Reject::TooFar => "Çok uzaktasın, yaklaş.".into(),
-            Reject::Blocked => "Buraya yerleştirilemez.".into(),
+            Reject::Blocked => "Buraya yerleştirilemez: su, ağaç, kaya ya da başka bir yapı yolda. Açık bir yer seç.".into(),
             Reject::Busy => "Bu iş hâlâ sürüyor.".into(),
             Reject::PackFull => "Çantan dolu. Bir şeyi yere bırak ya da ambara koy.".into(),
             Reject::Unreachable => "Oraya giden yol yok.".into(),
