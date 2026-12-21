@@ -2,6 +2,37 @@ use crate::renderer::*;
 use crate::*;
 use alaz_sim::cave_terrain::CaveTile;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Height, warmth, wetness and shore of every tile of the window at (hx, hy), four floats a tile.
+fn height_samples(world: &World, hx: i32, hy: i32, shore: &[f32]) -> Vec<f32> {
+    crate::mesh::par_map((HWIN * HWIN) as usize, |i| {
+        let (tx, ty) = (hx + i as i32 % HWIN as i32, hy + i as i32 / HWIN as i32);
+        let (warm, wet) = alaz_sim::climate(world.seed, tx, ty);
+        [alaz_sim::elevation_mm(world.seed, tx, ty) as f32 / 1000.0, warm as f32 / 1000.0, wet as f32 / 1000.0, shore[i]]
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// What ground each tile of the window wears: atlas position, terrain, shade or water flow.
+fn tile_samples(world: &World, art: &Art, hx: i32, hy: i32) -> Vec<f32> {
+    crate::mesh::par_map((HWIN * HWIN) as usize, |i| {
+        let (tx, ty) = (hx + i as i32 % HWIN as i32, hy + i as i32 / HWIN as i32);
+        let mut t = world.map.terrain(tx, ty).unwrap_or(Terrain::Water);
+        // the gravel of a ford wears the stone ground: grey pebbles in the stream, not a bar of sand
+        if t == Terrain::Sand && alaz_sim::map::is_ford_gravel(&world.map, tx, ty) {
+            t = Terrain::Rock;
+        }
+        let h = (alaz_sim::rng::hash2(world.seed ^ 0x7772, tx, ty) >> 20) as u32;
+        let s = tile_spr(art, t, h);
+        let k = if t == Terrain::Water { water_flow_code(alaz_sim::map::current_mm(&world.map, tx, ty)) } else { tile_shade(world, tx, ty) };
+        [s.x as f32, s.y as f32, t as u8 as f32, k]
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
 /// Most a frame spends scanning a new view for cave mouths (the rest of the scan waits for the next frames).
 const ENTRANCE_SCAN_BUDGET: std::time::Duration = std::time::Duration::from_micros(1500);
 /// The same for building the mesh of the caves in view.
@@ -463,56 +494,53 @@ impl Renderer {
         let (hx, hy) = (origin(cam.target.x), origin(cam.target.z));
         let height_key = (world.seed, hx, hy);
         let t_hw = std::time::Instant::now();
-        let hw_rebuilt = self.height_at != Some(height_key);
+        let mut hw_rebuilt = false;
         if self.height_at != Some(height_key) {
-            let shore = shore_field(world, hx, hy);
-            let data: Vec<f32> = crate::mesh::par_map((HWIN * HWIN) as usize, |i| {
-                let (tx, ty) = (hx + i as i32 % HWIN as i32, hy + i as i32 / HWIN as i32);
-                let (warm, wet) = alaz_sim::climate(world.seed, tx, ty);
-                [alaz_sim::elevation_mm(world.seed, tx, ty) as f32 / 1000.0, warm as f32 / 1000.0, wet as f32 / 1000.0, shore[i]]
-            })
-            .into_iter()
-            .flatten()
-            .collect();
-            self.queue.write_texture(
-                self.height_tex.as_image_copy(),
-                bytemuck::cast_slice(&data),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(HWIN * 16), rows_per_image: Some(HWIN) },
-                wgpu::Extent3d { width: HWIN, height: HWIN, depth_or_array_layers: 1 },
-            );
-            // and what ground each tile of the window wears
-            let art = &self.art;
-            let tiles: Vec<f32> = crate::mesh::par_map((HWIN * HWIN) as usize, |i| {
-                    let (tx, ty) = (hx + i as i32 % HWIN as i32, hy + i as i32 / HWIN as i32);
-                    let mut t = world.map.terrain(tx, ty).unwrap_or(Terrain::Water);
-                    // the gravel of a ford wears the stone ground: grey pebbles in the stream, not a bar of sand
-                    if t == Terrain::Sand && alaz_sim::map::is_ford_gravel(&world.map, tx, ty) {
-                        t = Terrain::Rock;
-                    }
-                    let h = (alaz_sim::rng::hash2(world.seed ^ 0x7772, tx, ty) >> 20) as u32;
-                    let s = tile_spr(art, t, h);
-                    let k = if t == Terrain::Water { water_flow_code(alaz_sim::map::current_mm(&world.map, tx, ty)) } else { tile_shade(world, tx, ty) };
-                    [s.x as f32, s.y as f32, t as u8 as f32, k]
-                })
-                .into_iter()
-                .flatten()
-                .collect();
-            self.queue.write_texture(
-                self.tile_tex.as_image_copy(),
-                bytemuck::cast_slice(&tiles),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(HWIN * 16), rows_per_image: Some(HWIN) },
-                wgpu::Extent3d { width: HWIN, height: HWIN, depth_or_array_layers: 1 },
-            );
-            self.tile_cpu = tiles;
-            self.height_cpu = data;
-            self.carve_applied = Arc::new(BTreeMap::new());
-            self.height_at = Some((world.seed, hx, hy));
-            // (the window was written bare: the surface layer goes on again)
-            self.surf_wkey = None;
-            self.surf_key = None;
-            self.surf_on = false;
+            // a window of another world is wrong everywhere, so it is built at once; moving on inside one world is
+            // spread over frames (the old window still covers the view: it is re-centred half a step before its edge)
+            let at_once = self.height_at.is_none_or(|k| k.0 != world.seed);
+            if self.height_job.as_ref().is_none_or(|j| j.key != height_key) {
+                self.height_job = Some(HeightJob::new(height_key));
+            }
+            let job = self.height_job.as_mut().expect("job set above");
+            loop {
+                if job.shore.is_none() {
+                    job.shore = Some(shore_field(world, hx, hy));
+                } else if job.data.is_none() {
+                    job.data = Some(height_samples(world, hx, hy, job.shore.as_deref().unwrap_or_default()));
+                } else if job.tiles.is_none() {
+                    job.tiles = Some(tile_samples(world, &self.art, hx, hy));
+                } else {
+                    break;
+                }
+                if !at_once {
+                    break;
+                }
+            }
+            if let (Some(data), Some(tiles)) = (&job.data, &job.tiles) {
+                hw_rebuilt = true;
+                for (tex, texels) in [(&self.height_tex, data), (&self.tile_tex, tiles)] {
+                    self.queue.write_texture(
+                        tex.as_image_copy(),
+                        bytemuck::cast_slice(texels),
+                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(HWIN * 16), rows_per_image: Some(HWIN) },
+                        wgpu::Extent3d { width: HWIN, height: HWIN, depth_or_array_layers: 1 },
+                    );
+                }
+                let job = self.height_job.take().expect("job is there");
+                self.tile_cpu = job.tiles.unwrap_or_default();
+                self.height_cpu = job.data.unwrap_or_default();
+                self.carve_applied = Arc::new(BTreeMap::new());
+                self.height_at = Some(height_key);
+                // (the window was written bare: the surface layer goes on again)
+                self.surf_wkey = None;
+                self.surf_key = None;
+                self.surf_on = false;
+            }
         }
         if hw_rebuilt { spike("height_window", t_hw); }
+        // from here on, everything that reads the window means the one that is in place (the new one may still be coming)
+        let (hx, hy) = self.height_at.map_or((hx, hy), |k| (k.1, k.2));
         let t_cs = std::time::Instant::now();
         self.apply_cave_carve(world, hx, hy);
         self.update_surfaces(world, hx, hy, (cam.target.x as i32, cam.target.z as i32));

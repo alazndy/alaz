@@ -73,6 +73,20 @@ fn vertex_bytes(v: &[Vertex]) -> &[u8] {
     if v.is_empty() { NOTHING } else { bytemuck::cast_slice(v) }
 }
 
+/// The parts of a height window made so far (see `render`): shore, height samples, ground tiles.
+pub(crate) struct HeightJob {
+    pub(crate) key: (u64, i32, i32),
+    pub(crate) shore: Option<Vec<f32>>,
+    pub(crate) data: Option<Vec<f32>>,
+    pub(crate) tiles: Option<Vec<f32>>,
+}
+
+impl HeightJob {
+    pub(crate) fn new(key: (u64, i32, i32)) -> Self {
+        HeightJob { key, shore: None, data: None, tiles: None }
+    }
+}
+
 /// One chunk's meshes as a worker leaves them: in memory, not yet on the GPU.
 pub(crate) struct RawChunk {
     key: (i32, i32),
@@ -264,6 +278,8 @@ pub struct Renderer {
     pub(crate) surf_on: bool,
     /// (seed, tile corner of the window's first texel) of what the height texture holds now
     pub(crate) height_at: Option<(u64, i32, i32)>,
+    /// The next height window while it is being made, a part a frame.
+    pub(crate) height_job: Option<HeightJob>,
     /// The height window as the CPU wrote it, and the cave-mouth hollows patched into it (tile corner -> metres).
     pub(crate) height_cpu: Vec<f32>,
     pub(crate) carve_applied: Arc<std::collections::BTreeMap<(i32, i32), f32>>,
@@ -683,6 +699,7 @@ impl Renderer {
             surf_key: None,
             surf_on: false,
             height_at: None,
+            height_job: None,
             height_cpu: Vec::new(),
             carve_applied: Arc::new(std::collections::BTreeMap::new()),
             weather_kind: 1.0,
