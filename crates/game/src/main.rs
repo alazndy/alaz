@@ -737,12 +737,7 @@ struct App {
     /// A debug script driving the player (`ALAZ_SCRIPT=file`), and where its log goes.
     script: Option<alaz_sim::debug::Script>,
     script_done: bool,
-    /// Lowers the graphics settings by itself when the frames stay slow (see `alaz_render::AutoQuality`), and what the
-    /// renderer was last given.
-    auto_quality: alaz_render::AutoQuality,
-    quality_applied: Option<alaz_render::Quality>,
-    /// A line for the player about an automatic change, shown from the next frame (the hints are borrowed while drawing).
-    quality_note: Option<&'static str>,
+    auto_gfx: gfxcfg::AutoGfx,
     /// Dev aid: plays through real input events (`ALAZ_PILOT=file`).
     pilot: Option<pilot::Pilot>,
     /// Dev aid: the pilot froze the simulation.
@@ -888,9 +883,7 @@ impl App {
             facing: 0,
             turn_after: None,
             script_done: false,
-            auto_quality: alaz_render::AutoQuality::new(),
-            quality_applied: None,
-            quality_note: None,
+            auto_gfx: gfxcfg::AutoGfx::default(),
             pilot: pilot::Pilot::from_env(),
             paused: false,
             script: std::env::var("ALAZ_SCRIPT").ok().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| alaz_sim::debug::Script::new(&t)),
@@ -2262,7 +2255,7 @@ impl App {
                 }
             }
         }
-        if let Some(text) = self.quality_note.take() {
+        if let Some(text) = self.auto_gfx.note.take() {
             self.hints.push((text.into(), hud::HINT_SECONDS));
         }
         if let Some((_, t)) = self.last_strike.as_mut() {
@@ -2434,34 +2427,9 @@ impl App {
                 }
                 gfxcfg::set(q);
             }
-            // what the player chose is the ceiling; the automatic quality (on unless turned off) may go below it
-            let _ = gfxcfg::take_change();
-            let base = gfxcfg::current();
-            // dev aid: ALAZ_FAKE_SLOW=ms makes every frame that long until the automatic quality is two steps down,
-            // to see the steps happen without a slow graphics card
-            if let Some(ms) = std::env::var("ALAZ_FAKE_SLOW").ok().and_then(|v| v.parse::<u64>().ok()) {
-                if self.auto_quality.level() < 2 {
-                    std::thread::sleep(std::time::Duration::from_millis(ms));
-                }
-            }
-            let before = self.auto_quality.level();
-            let q = if gfxcfg::prefs().fixed_quality {
-                self.auto_quality.reset();
-                base
-            } else if self.menu.is_none() {
-                self.auto_quality.update(raw_dt, base)
-            } else {
-                self.auto_quality.current(base)
-            };
-            let after = self.auto_quality.level();
-            if after != before && self.quality_applied.is_some() {
-                eprintln!("[auto-quality] step {before} -> {after}: {q:?}");
-                let text = if after > before { "Takılma sezildi: grafik ayarı kendiliğinden düşürüldü (Ayarlar > Grafik)." } else { "Oyun rahatladı: grafik ayarı bir adım yükseltildi." };
-                self.quality_note = Some(text);
-            }
-            if self.quality_applied != Some(q) {
+            self.auto_gfx.fake_slow();
+            if let Some(q) = self.auto_gfx.tick(raw_dt, self.menu.is_some()) {
                 g.renderer.set_quality(q);
-                self.quality_applied = Some(q);
             }
         }
         let picture = self.feedback.wants_picture();

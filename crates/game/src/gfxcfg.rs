@@ -118,6 +118,57 @@ pub fn set(q: Quality) {
     save_cfg(None);
 }
 
+/// The automatic quality (see `alaz_render::AutoQuality`) with what the renderer was last given. What the player chose
+/// is the ceiling; unless the player turned it off, the steps go below it.
+#[derive(Default)]
+pub struct AutoGfx {
+    auto: alaz_render::AutoQuality,
+    applied: Option<Quality>,
+    /// A line for the player about a change the game made by itself.
+    pub note: Option<&'static str>,
+}
+
+impl AutoGfx {
+    /// Judges one frame (`raw_dt` seconds; a menu being up makes the frame say nothing). Returns the quality the renderer
+    /// must be given now, if it is not the one it has.
+    pub fn tick(&mut self, raw_dt: f32, menu_open: bool) -> Option<Quality> {
+        let _ = take_change();
+        let base = current();
+        let before = self.auto.level();
+        let q = if prefs().fixed_quality {
+            self.auto.reset();
+            base
+        } else if menu_open {
+            self.auto.current(base)
+        } else {
+            self.auto.update(raw_dt, base)
+        };
+        let after = self.auto.level();
+        if after != before && self.applied.is_some() {
+            eprintln!("[auto-quality] step {before} -> {after}: {q:?}");
+            self.note = Some(if after > before {
+                "Takılma sezildi: grafik ayarı kendiliğinden düşürüldü (Ayarlar > Grafik)."
+            } else {
+                "Oyun rahatladı: grafik ayarı bir adım yükseltildi."
+            });
+        }
+        (self.applied != Some(q)).then(|| {
+            self.applied = Some(q);
+            q
+        })
+    }
+
+    /// Dev aid: ALAZ_FAKE_SLOW=ms makes every frame that long until the automatic quality is two steps down, to see the
+    /// steps happen without a slow graphics card.
+    pub fn fake_slow(&self) {
+        if let Some(ms) = std::env::var("ALAZ_FAKE_SLOW").ok().and_then(|v| v.parse::<u64>().ok()) {
+            if self.auto.level() < 2 {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+        }
+    }
+}
+
 /// A change waiting for the renderer, once.
 pub fn take_change() -> Option<Quality> {
     DIRTY.swap(false, Ordering::Relaxed).then(current)
