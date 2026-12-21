@@ -7,10 +7,10 @@ pub(crate) enum TreeDetail {
     Far,
 }
 
-pub(crate) fn build_nodes(out: &mut Mesh, world: &World, (x0, y0, x1, y1): (i32, i32, i32, i32), level: u8, tree_detail: TreeDetail) {
-    for n in world.nodes_in(x0, y0, x1, y1) {
+pub(crate) fn build_nodes(out: &mut Mesh, world: &dyn Land, (x0, y0, x1, y1): (i32, i32, i32, i32), level: u8, tree_detail: TreeDetail) {
+    world.each_node((x0, y0, x1, y1), &mut |n| {
         push_node(out, world, n, level, tree_detail);
-    }
+    });
 }
 
 /// The node under the pointer again, puffed out a little and in one bright colour, sitting just behind the real
@@ -45,18 +45,18 @@ pub(crate) fn push_hover_rim(out: &mut Mesh, world: &World, tile: (i32, i32), le
 }
 
 /// Where a node stands (its model's anchor), and how wide and tall it is: used to tell what hides the player.
-pub(crate) fn node_shape(world: &World, n: &alaz_sim::world::Node) -> ([f32; 2], f32, f32) {
+pub(crate) fn node_shape(world: &dyn Land, n: &alaz_sim::world::Node) -> ([f32; 2], f32, f32) {
     if n.kind == NodeKind::CaveMouth
-        && let Some(mouth) = world.map.natural_cave_mouth(n.tx, n.ty)
+        && let Some(mouth) = world.cave_mouth(n.tx, n.ty)
     {
         return ([mouth.threshold.x as f32 + 0.5, mouth.threshold.y as f32 + 0.5], 1.2, 2.2);
     }
-    let seed = alaz_sim::rng::hash2(world.seed ^ 0x51, n.tx, n.ty) as u32;
+    let seed = alaz_sim::rng::hash2(world.seed() ^ 0x51, n.tx, n.ty) as u32;
     let jit = |k: u32| ((seed.rotate_left(k) % 1000) as f32 / 1000.0 - 0.5) * 2.0;
     let at = [n.tx as f32 + 0.5 + 0.18 * jit(3), n.ty as f32 + 0.5 + 0.18 * jit(7)];
     let (r, h) = match n.kind {
         NodeKind::Tree => {
-            let h = alaz_sim::map::tree_height_mm(world.seed, n.tx, n.ty) as f32 / 1000.0;
+            let h = alaz_sim::map::tree_height_mm(world.seed(), n.tx, n.ty) as f32 / 1000.0;
             (h * 0.2 + 0.3, h)
         }
         NodeKind::CaveMouth => (1.4, 2.2),
@@ -70,10 +70,10 @@ pub fn node_bounds(world: &World, n: &alaz_sim::world::Node) -> ([f32; 2], f32, 
     node_shape(world, n)
 }
 
-pub(crate) fn push_node(out: &mut Mesh, world: &World, n: &alaz_sim::world::Node, level: u8, tree_detail: TreeDetail) {
+pub(crate) fn push_node(out: &mut Mesh, world: &dyn Land, n: &alaz_sim::world::Node, level: u8, tree_detail: TreeDetail) {
     use shapes::{limb, rock, sphere};
     {
-        let seed = alaz_sim::rng::hash2(world.seed ^ 0x51, n.tx, n.ty) as u32;
+        let seed = alaz_sim::rng::hash2(world.seed() ^ 0x51, n.tx, n.ty) as u32;
         let jit = |k: u32| ((seed.rotate_left(k) % 1000) as f32 / 1000.0 - 0.5) * 2.0;
         // things you have never handled look like the ordinary thing they resemble
         let known = world.has_seen(n.kind.item());
@@ -119,8 +119,8 @@ pub(crate) fn push_node(out: &mut Mesh, world: &World, n: &alaz_sim::world::Node
             NodeKind::Tree => {
                 // saplings, grown trees and a few giants; forests lean to pines. A person stands about 1.8 m tall.
                 let segments = |full, far| if far_tree { far } else { full };
-                let height = alaz_sim::map::tree_height_mm(world.seed, n.tx, n.ty) as f32 / 1000.0;
-                let (warm, wet) = alaz_sim::climate(world.seed, n.tx, n.ty);
+                let height = alaz_sim::map::tree_height_mm(world.seed(), n.tx, n.ty) as f32 / 1000.0;
+                let (warm, wet) = alaz_sim::climate(world.seed(), n.tx, n.ty);
                 let (warm, wet) = (warm as f32 / 1000.0, wet as f32 / 1000.0);
                 let cold = warm < 0.38;
                 let steppe = warm > 0.56 && wet < 0.5;
@@ -128,7 +128,7 @@ pub(crate) fn push_node(out: &mut Mesh, world: &World, n: &alaz_sim::world::Node
                 let autumn = !cold && warm < 0.55 && warm > 0.32 && wet > 0.4;
                 let desert = warm > 0.66 && wet < 0.34;
                 let swamp = wet > 0.7 && warm > 0.4 && warm < 0.6;
-                let terrain = world.map.terrain(n.tx, n.ty);
+                let terrain = world.terrain(n.tx, n.ty);
                 let pine = cold && (seed >> 4) % 100 < 85
                     || terrain == Some(Terrain::Forest) && !steppe && !jungle && (seed >> 4) % 100 < 45
                     || terrain == Some(Terrain::Grass) && (seed >> 4) % 100 < 8;
@@ -292,8 +292,8 @@ pub(crate) fn push_node(out: &mut Mesh, world: &World, n: &alaz_sim::world::Node
 }
 
 /// The species name a tree gets in file names (`tree_pine.vox`), by the same rules the code-made trees use.
-pub(crate) fn tree_species_name(world: &World, n: &alaz_sim::world::Node, seed: u32) -> &'static str {
-    let (warm, wet) = alaz_sim::climate(world.seed, n.tx, n.ty);
+pub(crate) fn tree_species_name(world: &dyn Land, n: &alaz_sim::world::Node, seed: u32) -> &'static str {
+    let (warm, wet) = alaz_sim::climate(world.seed(), n.tx, n.ty);
     let (warm, wet) = (warm as f32 / 1000.0, wet as f32 / 1000.0);
     let cold = warm < 0.38;
     let steppe = warm > 0.56 && wet < 0.5;
@@ -301,7 +301,7 @@ pub(crate) fn tree_species_name(world: &World, n: &alaz_sim::world::Node, seed: 
     let autumn = !cold && warm < 0.55 && warm > 0.32 && wet > 0.4;
     let desert = warm > 0.66 && wet < 0.34;
     let swamp = wet > 0.7 && warm > 0.4 && warm < 0.6;
-    let terrain = world.map.terrain(n.tx, n.ty);
+    let terrain = world.terrain(n.tx, n.ty);
     let pine = cold && (seed >> 4) % 100 < 85
         || terrain == Some(Terrain::Forest) && !steppe && !jungle && (seed >> 4) % 100 < 45
         || terrain == Some(Terrain::Grass) && (seed >> 4) % 100 < 8;
@@ -326,7 +326,7 @@ pub(crate) fn tree_species_name(world: &World, n: &alaz_sim::world::Node, seed: 
 
 /// A model file for this node (`models/tree_pine.vox`, then `models/tree`; `iron_outcrop_unknown` while its ore is
 /// still unrecognised), standing where the code-made one would. Returns false when there is none.
-fn push_node_file(out: &mut Mesh, world: &World, n: &alaz_sim::world::Node, (x, z): (f32, f32), seed: u32, known: bool) -> bool {
+fn push_node_file(out: &mut Mesh, world: &dyn Land, n: &alaz_sim::world::Node, (x, z): (f32, f32), seed: u32, known: bool) -> bool {
     let base = assets::node_name(n.kind);
     let model = if n.kind == NodeKind::Tree {
         assets::model(&format!("tree_{}", tree_species_name(world, n, seed)), seed).or_else(|| assets::model(base, seed))
@@ -338,7 +338,7 @@ fn push_node_file(out: &mut Mesh, world: &World, n: &alaz_sim::world::Node, (x, 
     let Some(m) = model else { return false };
     let mut scale = 1.0;
     if n.kind == NodeKind::Tree && m.opts.fit_height.unwrap_or(true) && m.height > 0.05 {
-        let h = alaz_sim::map::tree_height_mm(world.seed, n.tx, n.ty) as f32 / 1000.0;
+        let h = alaz_sim::map::tree_height_mm(world.seed(), n.tx, n.ty) as f32 / 1000.0;
         scale = (h / m.height).clamp(0.25, 4.0);
     }
     let yaw = if m.opts.rotate { (seed >> 8) as f32 % 628.0 / 100.0 } else { 0.0 };

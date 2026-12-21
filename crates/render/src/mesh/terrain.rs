@@ -19,7 +19,7 @@ pub(crate) fn par_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T
 }
 
 pub(crate) fn shore_field(world: &World, hx: i32, hy: i32) -> Vec<f32> {
-    shore_distances(hx, hy, |tx, ty| world.map.terrain(tx, ty).is_none_or(|t| t == Terrain::Water))
+    shore_distances(hx, hy, |tx, ty| world.terrain(tx, ty).is_none_or(|t| t == Terrain::Water))
 }
 
 fn shore_distances(hx: i32, hy: i32, wet: impl Fn(i32, i32) -> bool + Sync) -> Vec<f32> {
@@ -67,7 +67,7 @@ fn shore_distances(hx: i32, hy: i32, wet: impl Fn(i32, i32) -> bool + Sync) -> V
 }
 
 /// Flat colour tint of one ground tile: broad light and dark patches (close to 1).
-pub(crate) fn tile_shade(world: &World, tx: i32, ty: i32) -> f32 {
+pub(crate) fn tile_shade(world: &dyn Land, tx: i32, ty: i32) -> f32 {
     1.0 + 0.09 * noise(world, 0x7771, tx as f32 * 0.16, ty as f32 * 0.16) + 0.025 * noise(world, 0x7773, tx as f32 * 0.9, ty as f32 * 0.9)
 }
 
@@ -82,11 +82,11 @@ pub(crate) fn tile_spr(art: &Art, t: Terrain, h: u32) -> Spr {
     }
 }
 
-pub(crate) fn build_terrain(out: &mut Mesh, art: &Art, world: &World, (x0, y0, x1, y1): (i32, i32, i32, i32)) {
+pub(crate) fn build_terrain(out: &mut Mesh, art: &Art, world: &dyn Land, (x0, y0, x1, y1): (i32, i32, i32, i32)) {
     for ty in y0..y1 {
         for tx in x0..x1 {
-            let t = world.map.terrain(tx, ty).unwrap_or(Terrain::Water);
-            let h = (alaz_sim::rng::hash2(world.seed ^ 0x7772, tx, ty) >> 20) as u32;
+            let t = world.terrain(tx, ty).unwrap_or(Terrain::Water);
+            let h = (alaz_sim::rng::hash2(world.seed() ^ 0x7772, tx, ty) >> 20) as u32;
             let s = tile_spr(art, t, h);
             let k = if t == Terrain::Water { 1.0 } else { tile_shade(world, tx, ty) };
             let (fx, fz) = (tx as f32, ty as f32);
@@ -103,7 +103,7 @@ pub(crate) fn build_terrain(out: &mut Mesh, art: &Art, world: &World, (x0, y0, x
 }
 
 /// Higher-ranked ground creeps over lower-ranked neighbours with a ragged, dithered fringe.
-pub(crate) fn edge_blend(out: &mut Mesh, art: &Art, world: &World, tx: i32, ty: i32, t: Terrain) {
+pub(crate) fn edge_blend(out: &mut Mesh, art: &Art, world: &dyn Land, tx: i32, ty: i32, t: Terrain) {
     let rank = |t: Terrain| -> i32 { match t {
         Terrain::Water => 0,
         Terrain::Sand => 1,
@@ -113,7 +113,7 @@ pub(crate) fn edge_blend(out: &mut Mesh, art: &Art, world: &World, tx: i32, ty: 
     } };
     // (dx, dy, direction index): edges N E S W, then corners NE SE SW NW
     const DIRS: [(i32, i32, usize); 8] = [(0, -1, 0), (1, 0, 1), (0, 1, 2), (-1, 0, 3), (1, -1, 4), (1, 1, 5), (-1, 1, 6), (-1, -1, 7)];
-    let at = |x: i32, y: i32| world.map.terrain(x, y);
+    let at = |x: i32, y: i32| world.terrain(x, y);
     let mut found: [Option<(Terrain, usize)>; 8] = [None; 8];
     for (i, &(dx, dy, dir)) in DIRS.iter().enumerate() {
         let Some(n) = at(tx + dx, ty + dy) else { continue };

@@ -1039,3 +1039,57 @@ mod back_packs {
         assert!(top(&frame) >= top(&leather));
     }
 }
+
+#[cfg(test)]
+mod chunk_snapshot {
+    use super::*;
+    use crate::land::{ChunkSnapshot, Land};
+
+    fn bytes(m: &Mesh) -> &[u8] {
+        bytemuck::cast_slice(m)
+    }
+
+    /// A worker builds from a copy of the chunk's part of the world: the meshes must be the very ones the world gives,
+    /// at the map's corners and edges (where tiles are off the map), near water, and with a cave world's mouths.
+    #[test]
+    fn a_chunk_built_from_its_copy_is_the_chunk_built_from_the_world() {
+        let (art, _) = sprites::build();
+        let mut checked = 0;
+        for tag in [7u64, 11, 23] {
+            let world = World::with_size(alaz_sim::map::tag_seed_v2(tag), 512, 512);
+            let max = (512 - 1) / CHUNK_TILES;
+            let mut keys = vec![(0, 0), (max, 0), (0, max), (max, max)];
+            keys.extend((0..=max).flat_map(|y| (0..=max).map(move |x| (x, y))).filter(|(x, y)| (x * 7 + y * 3) % 5 == 0));
+            for key in keys {
+                let rect = chunk_rect(&world, key);
+                let snap = ChunkSnapshot::take(&world, rect);
+                for far in [false, true] {
+                    let direct = chunk_meshes(&art, &world, rect, world.perception_level(), true, far);
+                    let copied = chunk_meshes(&art, &snap, rect, snap.level, true, far);
+                    assert_eq!(bytes(direct.0.as_ref().unwrap()), bytes(copied.0.as_ref().unwrap()), "terrain of chunk {key:?} (world {tag}, far {far})");
+                    assert_eq!(bytes(&direct.1), bytes(&copied.1), "nodes of chunk {key:?} (world {tag}, far {far})");
+                    assert_eq!(bytes(&direct.2), bytes(&copied.2), "decor of chunk {key:?} (world {tag}, far {far})");
+                    checked += 1;
+                }
+                assert_eq!(snap.stamp, world.node_stamp(rect.0, rect.1));
+                assert_eq!(snap.seen_bits(), world.seen_bits());
+            }
+        }
+        assert!(checked > 40, "only {checked} chunks were compared");
+    }
+
+    #[test]
+    fn the_copy_answers_like_the_world_around_the_chunk() {
+        let world = World::with_size(alaz_sim::map::tag_seed_v2(7), 256, 256);
+        let rect = chunk_rect(&world, (3, 2));
+        let snap = ChunkSnapshot::take(&world, rect);
+        for ty in rect.1 - 3..rect.3 + 3 {
+            for tx in rect.0 - 3..rect.2 + 3 {
+                assert_eq!(snap.terrain(tx, ty), world.terrain(tx, ty));
+            }
+        }
+        for tx in rect.0..rect.2 {
+            assert_eq!(snap.water_within(tx, rect.1, 1), world.water_within(tx, rect.1, 1));
+        }
+    }
+}

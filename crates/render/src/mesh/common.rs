@@ -93,14 +93,14 @@ pub(crate) const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 /// Stand the models of a cached mesh on the ground here, once, instead of in the vertex shader every frame (twice:
 /// the sun's view and the eye's). The shader reads the height back from `kind` (see `unpack` in shader.wgsl); it is
 /// the same bilinear surface the shader would have sampled.
-pub(crate) fn pre_lift(world: &World, verts: &mut [Vertex]) {
+pub(crate) fn pre_lift(world: &dyn Land, verts: &mut [Vertex]) {
     let mut last = ([f32::NAN; 2], 0.0);
     for v in verts.iter_mut().filter(|v| v.kind == 4.0) {
         let anchored = v.off != [0.0, 0.0];
         let at = if anchored { v.off } else { [v.pos[0], v.pos[2]] };
         // a model's vertices share one anchor, so its height is worked out once
         if at != last.0 {
-            last = (at, ground_height(world.seed, at[0], at[1]));
+            last = (at, ground_height(world.seed(), at[0], at[1]));
         }
         v.kind = 1000.0 + last.1 + if anchored { 0.02 } else { 0.0 };
     }
@@ -185,11 +185,11 @@ pub(crate) fn turn_quarters(out: &mut [Vertex], start: usize, cx: f32, cz: f32, 
 }
 
 /// Soft value noise on the tile grid, -1..1.
-pub(crate) fn noise(world: &World, salt: u64, x: f32, y: f32) -> f32 {
+pub(crate) fn noise(world: &dyn Land, salt: u64, x: f32, y: f32) -> f32 {
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
     let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
-    let h = |dx: i32, dy: i32| alaz_sim::rng::hash2(world.seed ^ salt, x0 as i32 + dx, y0 as i32 + dy) as f32 % 1000.0 / 500.0 - 1.0;
+    let h = |dx: i32, dy: i32| alaz_sim::rng::hash2(world.seed() ^ salt, x0 as i32 + dx, y0 as i32 + dy) as f32 % 1000.0 / 500.0 - 1.0;
     let (a, b) = (h(0, 0) + (h(1, 0) - h(0, 0)) * sx, h(0, 1) + (h(1, 1) - h(0, 1)) * sx);
     a + (b - a) * sy
 }

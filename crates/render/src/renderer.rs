@@ -1,5 +1,7 @@
 use crate::arena::{ChunkUploader, GpuMesh, VertexArena};
 use crate::bake::GroundBake;
+use crate::chunk_pool::{ChunkPool, Job};
+use crate::land::{ChunkSnapshot, Land};
 use crate::mesh::*;
 use crate::prof::GpuProf;
 use crate::sprites::{self, Art};
@@ -21,6 +23,9 @@ pub(crate) const MAX_CACHED_CHUNKS: usize = 600;
 
 /// Most chunks whose meshes are built at the same time (each on a thread of its own, while the frame goes on).
 pub(crate) const MAX_BUILDS_PER_FRAME: usize = 4;
+/// Chunks the workers may hold at once, and how many finished ones a frame copies into the arena.
+pub(crate) const MAX_IN_FLIGHT: usize = 12;
+pub(crate) const MAX_TAKEN_PER_FRAME: usize = 8;
 
 /// A killed wild animal on its way down: where it fell (metres), how it stood, which side it falls to, and when.
 pub(crate) struct Fall {
@@ -99,22 +104,32 @@ pub(crate) struct RawChunk {
     far: bool,
 }
 
-/// Build one chunk's meshes. Reads the world only, so it can run beside the frame.
-pub(crate) fn build_chunk(art: &Art, world: &World, key: (i32, i32), with_terrain: bool, far: bool) -> RawChunk {
+/// The tile rectangle of a chunk.
+pub(crate) fn chunk_rect(world: &World, key: (i32, i32)) -> (i32, i32, i32, i32) {
     let (x0, y0) = (key.0 * CHUNK_TILES, key.1 * CHUNK_TILES);
-    let (x1, y1) = ((x0 + CHUNK_TILES).min(world.map.w), (y0 + CHUNK_TILES).min(world.map.h));
+    (x0, y0, (x0 + CHUNK_TILES).min(world.map.w), (y0 + CHUNK_TILES).min(world.map.h))
+}
+
+/// A chunk's meshes from what the builders may read of the world: terrain (when asked), nodes, decor.
+pub(crate) fn chunk_meshes(art: &Art, land: &dyn Land, rect: (i32, i32, i32, i32), level: u8, with_terrain: bool, far: bool) -> (Option<Mesh>, Mesh, Mesh) {
     let terrain = with_terrain.then(|| {
         let mut v = Mesh::new();
-        build_terrain(&mut v, art, world, (x0, y0, x1, y1));
+        build_terrain(&mut v, art, land, rect);
         v
     });
     let mut decor = Mesh::fixed();
-    build_decor(&mut decor, world, (x0, y0, x1, y1));
-    pre_lift(world, &mut decor);
+    build_decor(&mut decor, land, rect);
+    pre_lift(land, &mut decor);
     let mut nodes = Mesh::fixed();
-    build_nodes(&mut nodes, world, (x0, y0, x1, y1), world.perception_level(), if far { TreeDetail::Far } else { TreeDetail::Full });
-    pre_lift(world, &mut nodes);
-    RawChunk { key, terrain, nodes, decor, nodes_version: world.node_stamp(x0, y0), seen: world.seen_bits(), level: world.perception_level(), far }
+    build_nodes(&mut nodes, land, rect, level, if far { TreeDetail::Far } else { TreeDetail::Full });
+    pre_lift(land, &mut nodes);
+    (terrain, nodes, decor)
+}
+
+/// Build one chunk's meshes from a copy of its part of the world, so it can run beside the frame and after it.
+pub(crate) fn build_chunk(art: &Art, snap: &ChunkSnapshot, rect: (i32, i32, i32, i32), key: (i32, i32), with_terrain: bool, far: bool) -> RawChunk {
+    let (terrain, nodes, decor) = chunk_meshes(art, snap, rect, snap.level, with_terrain, far);
+    RawChunk { key, terrain, nodes, decor, nodes_version: snap.stamp, seen: snap.seen_bits(), level: snap.level, far }
 }
 
 /// Puts a chunk's meshes in the vertex arena. The copies go out with `ChunkUploader::flush`, before the next draw.
@@ -280,6 +295,7 @@ pub struct Renderer {
     pub(crate) height_at: Option<(u64, i32, i32)>,
     /// The next height window while it is being made, a part a frame.
     pub(crate) height_job: Option<HeightJob>,
+    pub(crate) chunk_pool: ChunkPool,
     /// The height window as the CPU wrote it, and the cave-mouth hollows patched into it (tile corner -> metres).
     pub(crate) height_cpu: Vec<f32>,
     pub(crate) carve_applied: Arc<std::collections::BTreeMap<(i32, i32), f32>>,
@@ -700,6 +716,7 @@ impl Renderer {
             surf_on: false,
             height_at: None,
             height_job: None,
+            chunk_pool: ChunkPool::new(),
             height_cpu: Vec::new(),
             carve_applied: Arc::new(std::collections::BTreeMap::new()),
             weather_kind: 1.0,
@@ -862,6 +879,7 @@ impl Renderer {
         self.layouts.bake = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("ground bake"), bind_group_layouts: &[Some(&self.bake.layout)], immediate_size: 0 });
         // (meshes carry atlas positions, and the tile window holds them too)
         self.chunks.clear();
+        self.chunk_pool.reset();
         self.height_at = None;
         self.chunk_gen += 1;
     }
@@ -985,6 +1003,7 @@ impl Renderer {
     /// Drop cached scene buffers (call when the world is replaced).
     pub fn reset_scene(&mut self) {
         self.chunks.clear();
+        self.chunk_pool.reset();
         self.natural_cave_view = None;
         self.entrance_scan = None;
         self.cave_pending = None;

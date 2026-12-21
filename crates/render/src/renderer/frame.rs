@@ -729,14 +729,15 @@ impl Renderer {
                 (dx * dx + dz * dz) as i64
             };
             // (missing ground first, then stale models, then what lies ahead; nearest first within each)
-            let mut missing: Vec<(i32, i32)> = visible.iter().copied().filter(|k| self.chunks.get(k).is_none_or(|c| c.terrain.is_none())).collect();
-            let mut stale: Vec<(i32, i32)> = visible.iter().copied().filter(|k| self.chunks.get(k).is_some_and(|c| c.terrain.is_some() && !fresh(c, *k))).collect();
-            let mut ahead: Vec<(i32, i32)> = ring.into_iter().filter(|k| self.chunks.get(k).is_none_or(|c| !fresh(c, *k))).collect();
+            let busy = |k: &(i32, i32)| self.chunk_pool.is_pending(k);
+            let mut missing: Vec<(i32, i32)> = visible.iter().copied().filter(|k| !busy(k) && self.chunks.get(k).is_none_or(|c| c.terrain.is_none())).collect();
+            let mut stale: Vec<(i32, i32)> = visible.iter().copied().filter(|k| !busy(k) && self.chunks.get(k).is_some_and(|c| c.terrain.is_some() && !fresh(c, *k))).collect();
+            let mut ahead: Vec<(i32, i32)> = ring.into_iter().filter(|k| !busy(k) && self.chunks.get(k).is_none_or(|c| !fresh(c, *k))).collect();
             for l in [&mut missing, &mut stale, &mut ahead] {
                 l.sort_by_key(near);
             }
             // the first picture waits for everything it shows; later frames take a few chunks each
-            let cap = if first_frame { usize::MAX } else { MAX_BUILDS_PER_FRAME };
+            let cap = if first_frame { usize::MAX } else { MAX_BUILDS_PER_FRAME.min(MAX_IN_FLIGHT.saturating_sub(self.chunk_pool.pending())) };
             for k in missing.into_iter().chain(stale).chain(ahead).take(cap) {
                 wanted.push((k, self.chunks.get(&k).is_none_or(|c| c.terrain.is_none()), far_of(k)));
             }
@@ -759,19 +760,18 @@ impl Renderer {
                 built += 1;
             }};
         }
-        let art_ref = Arc::clone(&self.art);
-        std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            for &(key, with_terrain, far) in &wanted {
-                handles.push({
-                let art = Arc::clone(&art_ref);
-                scope.spawn(move || build_chunk(&art, world, key, with_terrain, far))
-            });
-            }
+        // the workers get a copy of each chunk's part of the world and go on without the frame
+        let t_snap = std::time::Instant::now();
+        for &(key, with_terrain, far) in &wanted {
+            let rect = chunk_rect(world, key);
+            self.chunk_pool.submit(Job { key, rect, snap: ChunkSnapshot::take(world, rect), with_terrain, far, art: Arc::clone(&self.art) });
+        }
+        if !wanted.is_empty() { spike("snapshots", t_snap); }
+        {
             if first_frame {
                 let t = std::time::Instant::now();
-                for h in handles.drain(..) {
-                    take_built!(h.join().expect("chunk worker"));
+                for raw in self.chunk_pool.wait_all() {
+                    take_built!(raw);
                 }
                 // (the first picture is drawn at once: the copies must be sent before it)
                 self.uploader.flush();
@@ -1407,17 +1407,19 @@ impl Renderer {
             if std::mem::take(&mut self.capture_wanted) {
                 self.captured = self.read_frame(&frame.texture, win_w, win_h);
             }
-            // the workers have had the whole frame; what they made shows from the next one (see `uploader.flush` at the top)
+            // what the workers finished shows from the next frame (see `uploader.flush` at the top)
             let t = std::time::Instant::now();
-            let n_handles = handles.len();
-            for h in handles {
-                take_built!(h.join().expect("chunk worker"));
+            let mut taken = 0;
+            while taken < MAX_TAKEN_PER_FRAME {
+                let Some(raw) = self.chunk_pool.try_take() else { break };
+                take_built!(raw);
+                taken += 1;
             }
-            if n_handles > 0 { spike("join_chunks", t); }
+            if taken > 0 { spike("take_chunks", t); }
             build_ms += t.elapsed().as_secs_f64() * 1000.0;
             self.window.pre_present_notify();
             self.queue.present(frame);
-        });
+        }
         self.stats.chunks_built += built as u64;
         self.stats.build_ms += build_ms;
         spike("RENDER_TOTAL", t_start);
@@ -1476,10 +1478,12 @@ mod water_tests {
 
 /// Dev aid (`ALAZ_SPIKES=1`): names a step of the frame that took over 4 ms.
 fn spike(what: &str, since: std::time::Instant) {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("ALAZ_SPIKES").is_some()) {
+    // ALAZ_SPIKES=1 reports steps over 4 ms; a number above 1 is the limit in ms
+    static LIMIT: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    let limit = *LIMIT.get_or_init(|| std::env::var("ALAZ_SPIKES").ok().map(|v| v.parse::<f64>().ok().filter(|&x| x > 1.0).unwrap_or(4.0)));
+    if let Some(limit) = limit {
         let ms = since.elapsed().as_secs_f64() * 1000.0;
-        if ms > 4.0 {
+        if ms > limit {
             eprintln!("[spike] {what}: {ms:.1} ms");
         }
     }

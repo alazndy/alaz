@@ -14,15 +14,15 @@ fn file(out: &mut Mesh, name: &str, x: f32, z: f32, seed: u32) -> bool {
     true
 }
 
-pub(crate) fn build_decor(out: &mut Mesh, world: &World, (x0, y0, x1, y1): (i32, i32, i32, i32)) {
+pub(crate) fn build_decor(out: &mut Mesh, world: &dyn Land, (x0, y0, x1, y1): (i32, i32, i32, i32)) {
     use shapes::{limb, rock, sphere};
     for ty in y0..y1 {
         for tx in x0..x1 {
-            let Some(t) = world.map.terrain(tx, ty) else { continue };
-            if t == Terrain::Water || alaz_sim::elevation_mm(world.seed, tx, ty) > 9_000 {
+            let Some(t) = world.terrain(tx, ty) else { continue };
+            if t == Terrain::Water || alaz_sim::elevation_mm(world.seed(), tx, ty) > 9_000 {
                 continue;
             }
-            let hs = alaz_sim::rng::hash2(world.seed ^ 0xDEC0, tx, ty);
+            let hs = alaz_sim::rng::hash2(world.seed() ^ 0xDEC0, tx, ty);
             let roll = hs % 1000;
             let seed = (hs >> 10) as u32;
             let jit = |k: u32| ((seed.rotate_left(k) % 1000) as f32 / 1000.0 - 0.5) * 2.0;
@@ -30,7 +30,7 @@ pub(crate) fn build_decor(out: &mut Mesh, world: &World, (x0, y0, x1, y1): (i32,
             // dry or lush ground tints the grass
             let bio = noise(world, 0x51DE, tx as f32 * 0.035, ty as f32 * 0.035);
             let green = [0.30 + 0.12 * jit(5) - 0.10 * (bio < -0.2) as u8 as f32, 0.55 + 0.10 * jit(6) + 0.08 * (bio > 0.3) as u8 as f32, 0.20 + 0.06 * jit(7)];
-            let (warm, wet) = alaz_sim::climate(world.seed, tx, ty);
+            let (warm, wet) = alaz_sim::climate(world.seed(), tx, ty);
             let (warm, wet) = (warm as f32 / 1000.0, wet as f32 / 1000.0);
             let cold = warm < 0.38;
             let steppe = warm > 0.56 && wet < 0.5;
@@ -113,7 +113,7 @@ pub(crate) fn build_decor(out: &mut Mesh, world: &World, (x0, y0, x1, y1): (i32,
                     }
                 }
                 Terrain::Sand => {
-                    let near_water = world.map.water_within(tx, ty, 1);
+                    let near_water = world.water_within(tx, ty, 1);
                     if near_water && roll < 160 {
                         // reeds with brown heads, tall and thin
                         if file(out, "reeds", x, z, seed) {

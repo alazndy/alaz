@@ -3,6 +3,7 @@
 
 use crate::assets;
 use crate::sprites::{self, Art, Spr};
+use crate::land::Land;
 use crate::Camera;
 use alaz_sim::{AgentKind, BuildingKind, NodeKind, Terrain, World};
 use bytemuck::{Pod, Zeroable};
