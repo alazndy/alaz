@@ -7578,3 +7578,22 @@ fn slope_pace() {
         println!("{k:>8}: n={:>6} effective pace {:.3} of flat (p10 {:.3} median {:.3} p90 {:.3})", v.len(), v.iter().sum::<f64>() / v.len() as f64, p(0.1), p(0.5), p(0.9));
     }
 }
+
+#[test]
+fn a_chasing_wolf_stays_findable_across_chunk_borders() {
+    let (mut w, _) = with_agent(3);
+    w.tick = crate::time::TICKS_PER_DAY + crate::time::TICKS_PER_DAY / 2;
+    let (sx, sy) = w.spawn_mm;
+    w.wild.clear();
+    w.wild.push(crate::wildlife::Wild::new(0, WildSpecies::Wolf, sx + 2_000, sy));
+    for i in 0..3_000i64 {
+        // the person keeps ahead of the wolf, eastwards
+        let a = &mut w.agents[0];
+        a.health = MAX_STAT;
+        a.x = w.wild[0].x + 3_000;
+        a.y = w.wild[0].y;
+        w.step(&[]);
+        let (x, y) = (w.wild[0].x, w.wild[0].y);
+        assert!(!w.wild_in(x, y, x, y).is_empty(), "lost at step {i}, {} m east", (x - sx) / 1000);
+    }
+}

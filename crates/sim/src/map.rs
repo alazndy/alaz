@@ -676,6 +676,14 @@ pub fn elevation_mm(seed: u64, tx: i32, ty: i32) -> i32 {
     base_height(h) + ledges(seed, tx, ty, h)
 }
 
+/// The height a tile corner is drawn at. Water is flat at 0, so a corner any water tile touches is drawn there too.
+/// For pictures only: the simulation (and the shape of old worlds' caves) keeps `elevation_mm`.
+pub fn drawn_elevation_mm(seed: u64, tx: i32, ty: i32) -> i32 {
+    let e = elevation_mm(seed, tx, ty);
+    let wet = || [(0, 0), (1, 0), (0, 1), (1, 1)].iter().any(|&(dx, dy)| terrain_at(seed, tx - dx, ty - dy) == Terrain::Water);
+    if e > 0 && wet() { 0 } else { e }
+}
+
 /// The top 16 bits of a seed that marks a world made by the second generator (rivers and lakes). Older worlds, whose
 /// seeds never carry it (clock-based or typed), keep the land they were made with.
 const GEN_V2_TAG: u64 = 0xA1A2;
@@ -1414,4 +1422,26 @@ pub fn school_near(map: &Map, tx: i32, ty: i32, r: i32) -> Option<(i32, i32)> {
         }
     }
     best.map(|(_, p)| p)
+}
+
+#[cfg(test)]
+mod shore_tests {
+    use super::*;
+
+    #[test]
+    fn water_is_drawn_flat_in_lakes_and_rivers() {
+        let mut raised = 0;
+        for seed in [tag_seed_new_world(5, 256), tag_seed_new_world(11, 256), 7] {
+            for (tx, ty) in (0..256).flat_map(|y| (0..256).map(move |x| (x, y))) {
+                if terrain_at(seed, tx, ty) != Terrain::Water {
+                    continue;
+                }
+                for (cx, cy) in [(tx, ty), (tx + 1, ty), (tx, ty + 1), (tx + 1, ty + 1)] {
+                    raised += usize::from(elevation_mm(seed, cx, cy) > 0);
+                    assert_eq!(drawn_elevation_mm(seed, cx, cy).max(0), 0, "seed {seed:#x} at {cx},{cy}");
+                }
+            }
+        }
+        assert!(raised > 0, "the sample must contain the fault it guards against");
+    }
 }

@@ -36,7 +36,7 @@ pub use agents::{AgentKind, RouteStep};
 pub use caves::CaveView;
 pub use buildings::{Building, BuildingKind, Job};
 pub use command::{AgentId, Command, CommandKind, NodeId, RecipeId};
-pub use map::{climate, elevation_mm, ItemKind, Map, NodeKind, Terrain};
+pub use map::{climate, drawn_elevation_mm, elevation_mm, ItemKind, Map, NodeKind, Terrain};
 pub use save::{peek as peek_save, SaveError, SaveInfo};
 pub use rules::rules;
 pub use surface::{Burn, Ground, Surface};

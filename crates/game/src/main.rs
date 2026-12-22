@@ -2626,7 +2626,7 @@ impl App {
         let renderer = &self.gfx.as_ref()?.renderer;
         let map = &self.world.map;
         let surface = ray.terrain_hit_where(
-            |x, y| alaz_sim::elevation_mm(self.world.seed, x, y) as f32 / 1000.0,
+            |x, y| alaz_sim::drawn_elevation_mm(self.world.seed, x, y) as f32 / 1000.0,
             |x, y, p| map.in_bounds(x, y) && !map.surface_cave_gap(x, y) && !renderer.surface_cutaway_contains(p),
         );
         if !alaz_sim::map::has_natural_caves(self.world.seed) {

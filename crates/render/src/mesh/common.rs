@@ -126,7 +126,7 @@ pub(crate) fn smooth_height(corner: impl Fn(i32, i32) -> f32, x: f32, z: f32) ->
 }
 
 pub fn ground_height(seed: u64, x: f32, z: f32) -> f32 {
-    smooth_height(|cx, cz| alaz_sim::elevation_mm(seed, cx, cz) as f32 / 1000.0, x, z)
+    smooth_height(|cx, cz| alaz_sim::drawn_elevation_mm(seed, cx, cz) as f32 / 1000.0, x, z)
 }
 
 /// Which painted material a surface of this colour is made of: 0 none, 1 wood, 2 leaves, 3 stone, 4 skin and cloth.

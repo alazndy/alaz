@@ -126,7 +126,7 @@ pub(crate) fn entrance_carve_with(world: &World, mouths: &MouthSet, section: &Ca
         let floor = f32::from(tile.z);
         for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             let corner = (tile.x + dx, tile.y + dy);
-            let base = alaz_sim::elevation_mm(world.seed, corner.0, corner.1) as f32 / 1000.0;
+            let base = alaz_sim::drawn_elevation_mm(world.seed, corner.0, corner.1) as f32 / 1000.0;
             if floor < base {
                 carve.entry(corner).and_modify(|h| *h = h.min(floor)).or_insert(floor);
             }
@@ -151,7 +151,7 @@ pub(crate) fn entrance_carve_with(world: &World, mouths: &MouthSet, section: &Ca
             }
             if let Some(h) = carve.get_mut(&corner) {
                 *h = h.max(lowest);
-                if *h >= alaz_sim::elevation_mm(world.seed, corner.0, corner.1) as f32 / 1000.0 {
+                if *h >= alaz_sim::drawn_elevation_mm(world.seed, corner.0, corner.1) as f32 / 1000.0 {
                     carve.remove(&corner);
                 }
             }
@@ -163,7 +163,7 @@ pub(crate) fn entrance_carve_with(world: &World, mouths: &MouthSet, section: &Ca
 /// The ground height with the entrance hollows in it: the same smooth surface the terrain is drawn with.
 pub(crate) fn carved_height(world: &World, carve: &EntranceCarve, x: f32, z: f32) -> f32 {
     smooth_height(
-        |cx, cz| carve.get(&(cx, cz)).copied().unwrap_or_else(|| alaz_sim::elevation_mm(world.seed, cx, cz) as f32 / 1000.0),
+        |cx, cz| carve.get(&(cx, cz)).copied().unwrap_or_else(|| alaz_sim::drawn_elevation_mm(world.seed, cx, cz) as f32 / 1000.0),
         x,
         z,
     )
@@ -644,7 +644,7 @@ mod tests {
             // Open ground is not built: the hillside itself is lowered to the mouth's floor...
             let carve = entrance_carve(&world, &section);
             assert!(!carve.is_empty());
-            let base = alaz_sim::elevation_mm(world.seed, tile.x, tile.y) as f32 / 1000.0;
+            let base = alaz_sim::drawn_elevation_mm(world.seed, tile.x, tile.y) as f32 / 1000.0;
             let carved = carved_height(&world, &carve, tile.x as f32, tile.y as f32);
             assert!(carved <= base);
             // ...and no rock of the gallery stands above that ground by more than the lintel slab.

@@ -1,7 +1,7 @@
 # net: lockstep multiplayer, direct and relayed
 
 ## Status
-6 source files. `PROTOCOL` is 9 (unreleased).
+6 source files. `PROTOCOL` is 10 (unreleased).
 
 ## Decisions
 - Backpacks changed item codes, so older builds cannot read newer saves or join.

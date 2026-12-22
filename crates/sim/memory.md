@@ -1,9 +1,10 @@
 # sim: deterministic simulation core
 
 ## Status
-33 source files. Save format 36. `PROTOCOL` is 9.
+33 source files. Save format 36. `PROTOCOL` is 10.
 
 ## Decisions
+- Pictures use `drawn_elevation_mm` (water flat at 0); the simulation uses `elevation_mm`. Old worlds keep their cave shapes.
 - Every new `ItemKind` needs a new `FORMAT_VERSION`: the state hash covers every item slot. Keep a fixture from the old build in `testdata/`.
 - Cave voxels come from the world seed and surface height; saves keep only changes (excavation, rubble).
 - Worlds above the eager line (4096 x 4096 tiles) are made in chunks; lowering the line breaks old saves and needs a new seed tag.

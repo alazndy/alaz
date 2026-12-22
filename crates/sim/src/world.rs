@@ -3710,7 +3710,15 @@ impl World {
         // only animals in active chunks are touched, in ascending index order
         let mut idx: Vec<u32> = active.iter().filter_map(|c| self.wild_index.buckets.get(c)).flatten().copied().collect();
         idx.sort_unstable();
+        let before: Vec<(i32, i32)> = idx.iter().map(|&i| chunk_of(self.wild[i as usize].x, self.wild[i as usize].y)).collect();
         let busy = self.run_wolves(&idx);
+        // a chase moves a wolf too: a stale index would differ from that of a peer who joined later
+        for (&wi, &from) in idx.iter().zip(&before) {
+            let to = chunk_of(self.wild[wi as usize].x, self.wild[wi as usize].y);
+            if from != to {
+                self.wild_index.moved(wi, from, to);
+            }
+        }
         for (k, &wi) in idx.iter().enumerate() {
             if busy[k] {
                 continue;

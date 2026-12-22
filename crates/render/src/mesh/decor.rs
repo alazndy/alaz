@@ -19,7 +19,7 @@ pub(crate) fn build_decor(out: &mut Mesh, world: &dyn Land, (x0, y0, x1, y1): (i
     for ty in y0..y1 {
         for tx in x0..x1 {
             let Some(t) = world.terrain(tx, ty) else { continue };
-            if t == Terrain::Water || alaz_sim::elevation_mm(world.seed(), tx, ty) > 9_000 {
+            if t == Terrain::Water || alaz_sim::drawn_elevation_mm(world.seed(), tx, ty) > 9_000 {
                 continue;
             }
             let hs = alaz_sim::rng::hash2(world.seed() ^ 0xDEC0, tx, ty);

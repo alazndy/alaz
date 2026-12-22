@@ -8,7 +8,7 @@ fn height_samples(world: &World, hx: i32, hy: i32, shore: &[f32]) -> Vec<f32> {
     crate::mesh::par_map((HWIN * HWIN) as usize, |i| {
         let (tx, ty) = (hx + i as i32 % HWIN as i32, hy + i as i32 / HWIN as i32);
         let (warm, wet) = alaz_sim::climate(world.seed, tx, ty);
-        [alaz_sim::elevation_mm(world.seed, tx, ty) as f32 / 1000.0, warm as f32 / 1000.0, wet as f32 / 1000.0, shore[i]]
+        [alaz_sim::drawn_elevation_mm(world.seed, tx, ty) as f32 / 1000.0, warm as f32 / 1000.0, wet as f32 / 1000.0, shore[i]]
     })
     .into_iter()
     .flatten()
@@ -391,7 +391,7 @@ impl Renderer {
             if x < 0 || y < 0 || x >= win || y >= win {
                 continue;
             }
-            let want = desired.get(&(tx, ty)).copied().unwrap_or_else(|| alaz_sim::elevation_mm(world.seed, tx, ty) as f32 / 1000.0);
+            let want = desired.get(&(tx, ty)).copied().unwrap_or_else(|| alaz_sim::drawn_elevation_mm(world.seed, tx, ty) as f32 / 1000.0);
             let i = ((y * win + x) * 4) as usize;
             if self.height_cpu[i] == want {
                 continue;

@@ -495,7 +495,7 @@ impl Pilot {
         };
         let ground = |x_mm: i64, y_mm: i64, up: f32| {
             let (tx, ty) = ((x_mm / alaz_sim::map::TILE_MM) as i32, (y_mm / alaz_sim::map::TILE_MM) as i32);
-            let e = alaz_sim::elevation_mm(v.world.seed, tx, ty) as f32 / 1000.0;
+            let e = alaz_sim::drawn_elevation_mm(v.world.seed, tx, ty) as f32 / 1000.0;
             proj(x_mm as f32 / 1000.0, e + up, y_mm as f32 / 1000.0)
         };
         let me = v.world.agents.iter().find(|a| a.id == v.me)?;
