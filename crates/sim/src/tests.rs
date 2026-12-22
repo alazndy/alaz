@@ -7250,7 +7250,7 @@ fn the_journal_survives_a_save_and_an_older_save_loads_without_one() {
     c.step(&[]);
     assert!(c.journal.started, "the journal takes its bearings from the loaded world");
     assert!(c.journal.find(Discovery::SharpStone).is_some_and(|f| f.day == crate::journal::UNKNOWN_DAY), "what was known before is marked as such");
-    assert_eq!(crate::save::FORMAT_VERSION, 34);
+    assert_eq!(crate::save::FORMAT_VERSION, 35);
 }
 
 #[test]

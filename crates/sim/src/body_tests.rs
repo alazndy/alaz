@@ -219,3 +219,116 @@ fn a_thirsty_walker_overheats_on_a_summer_afternoon() {
         assert_eq!(w.agents[0].body.last_cause == Some(Cause::Heat), hit);
     }
 }
+
+use crate::map::ItemKind;
+
+fn eat(w: &mut World, item: ItemKind) {
+    let agent = w.agents[0].id;
+    w.step(&[Command { agent, kind: CommandKind::Eat { item } }]);
+}
+
+/// Heal the same kind of hurt many times over and count how often a limb is lost.
+fn losses(difficulty: Difficulty, state: PartState) -> usize {
+    let mut w = person();
+    w.settings.difficulty = difficulty;
+    (0..200)
+        .filter(|&i| {
+            w.tick = 100 + i * 7;
+            let a = &mut w.agents[0];
+            a.body = BodyState::default();
+            a.body.parts[BodyPart::Leg as usize][0] = state;
+            a.broken = i32::from(state != PartState::Injured);
+            a.sick = i32::from(state == PartState::Injured);
+            w.step(&[]);
+            w.step(&[]);
+            let now = w.agents[0].body.parts[BodyPart::Leg as usize][0];
+            assert!(matches!(now, PartState::Lost | PartState::Sound), "{now:?}");
+            let told = w.take_events().iter().any(|e| matches!(e, Event::LimbLost(_, BodyPart::Leg)));
+            assert_eq!(told, now == PartState::Lost);
+            told
+        })
+        .count()
+}
+
+#[test]
+fn only_untreated_hurts_in_realistic_can_cost_a_limb() {
+    for state in [PartState::Broken, PartState::Injured] {
+        let n = losses(Difficulty::Realistic, state);
+        assert!((35..90).contains(&n), "{state:?} {n}");
+        assert_eq!(losses(Difficulty::Forgiving, state), 0);
+    }
+    assert_eq!(losses(Difficulty::Realistic, PartState::Splinted), 0);
+}
+
+#[test]
+fn a_splint_protects_and_medicine_clears_the_fester() {
+    let mut w = person();
+    w.agents[0].fracture(BodyPart::Arm, 0);
+    w.agents[0].inventory.counts[ItemKind::Splint as usize] = 1;
+    eat(&mut w, ItemKind::Splint);
+    assert_eq!(w.agents[0].body.parts[0][0], PartState::Splinted);
+    assert!(w.agents[0].arm_broken());
+    for item in [ItemKind::Herb, ItemKind::Alcohol, ItemKind::Soap] {
+        w.agents[0].body.parts[1][1] = PartState::Injured;
+        w.agents[0].sick = 9_000;
+        w.agents[0].inventory.counts[item as usize] = 1;
+        eat(&mut w, item);
+        assert_eq!(w.agents[0].body.parts[1][1], PartState::Sound, "{item:?}");
+    }
+}
+
+#[test]
+fn a_fester_marks_one_sound_limb() {
+    let mut w = person();
+    w.agents[0].body.fester(3, 50);
+    let p = w.agents[0].body.parts;
+    assert_eq!(p[..2].iter().flatten().filter(|&&s| s == PartState::Injured).count(), 1);
+}
+
+#[test]
+fn one_arm_and_one_leg_at_most_and_a_lost_side_does_not_break() {
+    let mut w = person();
+    let a = &mut w.agents[0];
+    a.body.parts[BodyPart::Arm as usize][0] = PartState::Lost;
+    assert!((0..100).all(|t| !a.body.risk_loss(BodyPart::Arm, 1, 3, t)));
+    a.fracture(BodyPart::Arm, 0);
+    assert_eq!(a.body.parts[BodyPart::Arm as usize], [PartState::Lost, PartState::Broken]);
+}
+
+#[test]
+fn a_lost_limb_costs_and_an_aid_gives_some_back() {
+    let mut w = person();
+    let whole = w.agents[0].capacity();
+    assert_eq!((w.agents[0].gait(), w.agents[0].work_percent()), (100, 100));
+    let a = &mut w.agents[0];
+    a.body.parts[BodyPart::Arm as usize][0] = PartState::Lost;
+    a.body.parts[BodyPart::Leg as usize][1] = PartState::Lost;
+    assert_eq!((a.capacity(), a.work_percent(), a.gait(), a.can_run()), (whole / 2, 130, 45, false));
+    a.inventory.counts[ItemKind::Crutch as usize] = 1;
+    assert_eq!((a.gait(), a.can_run()), (70, false));
+
+    a.inventory.counts[ItemKind::WoodenLeg as usize] = 1;
+    a.inventory.counts[ItemKind::HookHand as usize] = 1;
+    eat(&mut w, ItemKind::WoodenLeg);
+    eat(&mut w, ItemKind::HookHand);
+    let a = &w.agents[0];
+    assert_eq!((a.capacity(), a.work_percent(), a.gait(), a.can_run()), (whole * 80 / 100, 110, 90, true));
+    assert_eq!(a.inventory.get(ItemKind::WoodenLeg) + a.inventory.get(ItemKind::HookHand), 0);
+}
+
+#[test]
+fn an_aid_with_nothing_to_fit_stays_in_the_bag() {
+    let mut w = person();
+    w.agents[0].inventory.counts[ItemKind::WoodenLeg as usize] = 1;
+    eat(&mut w, ItemKind::WoodenLeg);
+    assert_eq!(w.agents[0].inventory.get(ItemKind::WoodenLeg), 1);
+}
+
+/// Files written by the builds that used these formats: a natural-cave world with one person.
+#[test]
+fn saves_from_older_builds_still_load() {
+    for (name, bytes) in [("33", &include_bytes!("../testdata/format_33.alz")[..]), ("34", &include_bytes!("../testdata/format_34.alz")[..])] {
+        let w = World::from_bytes(bytes).unwrap_or_else(|e| panic!("format {name}: {e:?}"));
+        assert_eq!(w.agents[0].health, MAX_STAT, "format {name}");
+    }
+}

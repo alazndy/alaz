@@ -2,7 +2,7 @@
 
 use crate::agents::AgentKind;
 use crate::command::AgentId;
-use crate::map::NodeKind;
+use crate::map::{ItemKind, NodeKind};
 use crate::rng::hash2;
 use crate::traits::{Trait, Traits};
 use crate::world::{Agent, BREAK_TICKS};
@@ -64,10 +64,67 @@ impl BodyState {
     /// Every broken part is sound again.
     pub fn mend(&mut self) {
         for side in self.parts.iter_mut().flatten() {
-            if *side == PartState::Broken {
+            if matches!(*side, PartState::Broken | PartState::Splinted) {
                 *side = PartState::Sound;
             }
         }
+    }
+
+    fn replace(&mut self, from: PartState, to: PartState) {
+        for side in self.parts.iter_mut().flatten() {
+            if *side == from {
+                *side = to;
+            }
+        }
+    }
+
+    /// A splint holds every break.
+    pub fn splint(&mut self) {
+        self.replace(PartState::Broken, PartState::Splinted);
+    }
+
+    /// Medicine clears a fester.
+    pub fn treat(&mut self) {
+        self.replace(PartState::Injured, PartState::Sound);
+    }
+
+    /// A wound turns bad: a sound arm or leg is at stake until it is treated.
+    pub fn fester(&mut self, seed: u64, tick: u64) {
+        let roll = hash2(seed ^ 0xFE57, 0, tick as i32);
+        let side = &mut self.parts[(roll & 1) as usize][(roll >> 1 & 1) as usize];
+        if *side == PartState::Sound {
+            *side = PartState::Injured;
+        }
+    }
+
+    /// A break that knit bare, or a festering limb whose fever ran out untreated: lost three times in ten,
+    /// sound otherwise. Never a second arm or a second leg.
+    pub fn risk_loss(&mut self, part: BodyPart, side: usize, seed: u64, tick: u64) -> bool {
+        let pair = &mut self.parts[part as usize];
+        let spared = pair.iter().any(|s| matches!(s, PartState::Lost | PartState::Fitted));
+        let lost = !spared && hash2(seed ^ 0x105E, (part as i32) << 1 | side as i32, tick as i32) % 100 < 30;
+        pair[side] = if lost { PartState::Lost } else { PartState::Sound };
+        lost
+    }
+
+    /// Settle what has run its course this tick. `risky` is Realistic. Returns a limb lost just now.
+    pub(crate) fn settle(&mut self, knit: bool, fever_over: bool, risky: bool, seed: u64, tick: u64) -> Option<BodyPart> {
+        let mut gone = None;
+        for part in [BodyPart::Arm, BodyPart::Leg] {
+            for side in 0..2 {
+                let state = self.parts[part as usize][side];
+                let due = (knit && state == PartState::Broken) || (fever_over && state == PartState::Injured);
+                if due && risky && self.risk_loss(part, side, seed, tick) {
+                    gone = Some(part);
+                } else if due {
+                    self.parts[part as usize][side] = PartState::Sound;
+                }
+            }
+        }
+        if knit {
+            self.mend();
+        }
+        gone
     }
 }
 
@@ -125,21 +182,59 @@ impl Agent {
         self.sick = self.sick.max(self.sickness(sick));
     }
 
-    /// A break that knit bare, or a festering limb whose fever ran out untreated: it may be lost.
-    pub(crate) fn risk_loss(&mut self, _part: BodyPart, _side: usize, _seed: u64, _tick: u64) -> bool {
-        todo!("phase 2a: awaits design approval")
+    /// The state of a lost arm or leg (`Lost` or `Fitted`), if one is gone.
+    pub fn limb(&self, part: BodyPart) -> Option<PartState> {
+        self.body.parts[part as usize].into_iter().find(|s| matches!(s, PartState::Lost | PartState::Fitted))
+    }
+
+    /// Walking speed, percent.
+    pub fn gait(&self) -> i64 {
+        match self.limb(BodyPart::Leg) {
+            _ if self.leg_broken() => 55,
+            Some(PartState::Fitted) => 90,
+            Some(_) if self.inventory.get(ItemKind::Crutch) > 0 => 70,
+            Some(_) => 45,
+            None => 100,
+        }
+    }
+
+    /// Running and jumping need two legs, one of which may be wooden.
+    pub fn can_run(&self) -> bool {
+        !self.leg_broken() && self.limb(BodyPart::Leg) != Some(PartState::Lost)
+    }
+
+    /// Share of the normal load the arms can carry, percent.
+    pub fn load_percent(&self) -> u16 {
+        match self.limb(BodyPart::Arm) {
+            _ if self.arm_broken() => 50,
+            Some(PartState::Fitted) => 80,
+            Some(_) => 50,
+            None => 100,
+        }
+    }
+
+    /// How long gathering takes, percent.
+    pub fn work_percent(&self) -> u32 {
+        match self.limb(BodyPart::Arm) {
+            Some(PartState::Fitted) => 110,
+            Some(_) => 130,
+            None => 100,
+        }
     }
 
     /// Fit a wooden leg or hook hand to a lost limb; false if there is none to fit.
-    pub fn fit(&mut self, _part: BodyPart) -> bool {
-        todo!("phase 2a: awaits design approval")
+    pub fn fit(&mut self, part: BodyPart) -> bool {
+        let lost = self.body.parts[part as usize].iter_mut().find(|s| **s == PartState::Lost);
+        lost.map(|s| *s = PartState::Fitted).is_some()
     }
 
     /// Break a bone. Only people break arms; a worker's break is always a leg.
     pub fn fracture(&mut self, part: BodyPart, side: usize) {
         let part = if self.kind == AgentKind::Human { part } else { BodyPart::Leg };
         self.body.mend();
-        self.body.parts[part as usize][side & 1] = PartState::Broken;
+        // a side that is gone cannot break: the other one does
+        let gone = matches!(self.body.parts[part as usize][side & 1], PartState::Lost | PartState::Fitted);
+        self.body.parts[part as usize][(side ^ usize::from(gone)) & 1] = PartState::Broken;
         self.broken = BREAK_TICKS;
         if part == BodyPart::Leg {
             self.sprint = false;
@@ -147,7 +242,8 @@ impl Agent {
     }
 
     pub fn arm_broken(&self) -> bool {
-        self.broken > 0 && self.body.parts[BodyPart::Arm as usize].contains(&PartState::Broken)
+        let arm = self.body.parts[BodyPart::Arm as usize];
+        self.broken > 0 && (arm.contains(&PartState::Broken) || arm.contains(&PartState::Splinted))
     }
 
     /// A break with no part recorded (a save from before format 34) is a leg.

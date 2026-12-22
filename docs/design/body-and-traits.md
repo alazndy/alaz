@@ -110,7 +110,7 @@ Her ölümde aşağıdaki listeden **bir** özellik rastgele çekilir. İyi ve k
 
 # Aşama 2a: kalıcı kol ve bacak kaybı
 
-Durum: **onay bekliyor**. Yalnız iskelet var (`body.rs`: iki yeni `PartState`, iki boş fonksiyon).
+Durum: **yapıldı** (2026-12-22, `feat/body-2a`). Oynanarak denenmedi.
 
 ## Verilmiş kararlar
 - Yalnız Realistic. Forgiving ve Creative'de kayıp yok.
@@ -141,7 +141,7 @@ Durum: **onay bekliyor**. Yalnız iskelet var (`body.rs`: iki yeni `PartState`, 
 | Kanca el | 1 bakır külçe, 1 deri; `tanning` | takılır ve tükenir (`Fitted`) |
 
 ## Kayıt ve ağ
-- Kayıt biçimi 34 kalır. Yeni durumlar listenin sonuna eklendi, yeni alan yok.
+- Kayıt biçimi 34'ten 35'e çıkar. Yeni alan yok, ama durum özeti her eşya yuvasını kapsadığı için yeni eşya yeni biçim numarası ister. 33 ve 34 kayıtları açılır.
 - Üç yeni eşya `ItemKind` sonuna eklenir. Eski sürümler yeni kaydı okuyamaz.
 - `PROTOCOL` 7'den 8'e çıkar.
 

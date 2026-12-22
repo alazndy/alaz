@@ -209,7 +209,7 @@ impl World {
     /// Spring up. Moving people take their speed with them; the breath runs short if they keep at it.
     pub(crate) fn jump(&mut self, idx: usize) {
         let a = &self.agents[idx];
-        if a.kind != AgentKind::Human || a.leg_broken() || a.stamina < JUMP_STAMINA || a.cave_view().is_some() || matches!(a.task, Task::Craft { .. }) || self.airborne(a.id).is_some() {
+        if a.kind != AgentKind::Human || !a.can_run() || a.stamina < JUMP_STAMINA || a.cave_view().is_some() || matches!(a.task, Task::Craft { .. }) || self.airborne(a.id).is_some() {
             return;
         }
         let mut speed = a.kind.speed_mm();

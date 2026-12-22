@@ -339,6 +339,10 @@ pub enum ItemKind {
     LeatherPack,
     /// A pack on a wooden frame, leather straps and a hip belt: the most a person can carry; kept.
     FramePack,
+    // aids for a lost limb
+    Crutch,
+    WoodenLeg,
+    HookHand,
 }
 
 impl ItemKind {
@@ -388,6 +392,9 @@ impl ItemKind {
                 | ItemKind::Lens
                 | ItemKind::OilLamp
                 | ItemKind::OilFlask
+                | ItemKind::Crutch
+                | ItemKind::WoodenLeg
+                | ItemKind::HookHand
         )
     }
 
@@ -401,7 +408,7 @@ impl ItemKind {
         crate::rules::rules().garment(self)
     }
 
-    pub const COUNT: usize = 167;
+    pub const COUNT: usize = 170;
     pub const ALL: [ItemKind; Self::COUNT] = [
         ItemKind::Stone,
         ItemKind::Wood,
@@ -570,6 +577,9 @@ impl ItemKind {
         ItemKind::Chip,
         ItemKind::LeatherPack,
         ItemKind::FramePack,
+        ItemKind::Crutch,
+        ItemKind::WoodenLeg,
+        ItemKind::HookHand,
     ];
 }
 

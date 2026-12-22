@@ -3416,3 +3416,31 @@ fire = 120
 [[garment]]
 item = "oil_flask"
 tool_save = 30
+
+# --- Aids for a lost limb. Appended, so the recipe indexes in saves stay put. ---
+[[recipe]]
+id = "crutch"
+name = "Değnek"
+inputs = [{ item = "branch", n = 2 }, { item = "fiber", n = 1 }]
+outputs = [{ item = "crutch", n = 1 }]
+ticks = 0
+discovery = "medicine"
+fine_bonus = 0
+
+[[recipe]]
+id = "wooden_leg"
+name = "Tahta bacak"
+inputs = [{ item = "plank", n = 2 }, { item = "leather", n = 1 }]
+outputs = [{ item = "wooden_leg", n = 1 }]
+ticks = 0
+discovery = "tanning"
+fine_bonus = 0
+
+[[recipe]]
+id = "hook_hand"
+name = "Kanca el"
+inputs = [{ item = "copper_ingot", n = 1 }, { item = "leather", n = 1 }]
+outputs = [{ item = "hook_hand", n = 1 }]
+ticks = 0
+discovery = "tanning"
+fine_bonus = 0

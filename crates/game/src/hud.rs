@@ -1,5 +1,6 @@
 use alaz_render::egui::{self, Align2, Color32, Rect, RichText, Stroke};
-use alaz_sim::body::Cause;
+use alaz_sim::body::{BodyPart, Cause, PartState};
+use alaz_sim::world::Difficulty;
 use alaz_sim::traits::Trait;
 use alaz_sim::rules::rules;
 use alaz_sim::time::{minute_of_day, TICKS_PER_SECOND};
@@ -127,6 +128,9 @@ pub fn item_name(k: ItemKind) -> &'static str {
         ItemKind::HideBoots => "Post çizme",
         ItemKind::Torch => "Meşale",
         ItemKind::Splint => "Kırık tahtası",
+        ItemKind::Crutch => "Değnek",
+        ItemKind::WoodenLeg => "Tahta bacak",
+        ItemKind::HookHand => "Kanca el",
         ItemKind::Flint => "Çakmaktaşı",
         ItemKind::Seed => "Tohum",
         ItemKind::Grain => "Buğday",
@@ -410,9 +414,18 @@ pub fn event_hint(e: &Event, w: &World, me: AgentId) -> Option<String> {
         Event::Fractured(a) if *a == me => {
             let arm = w.agents.iter().any(|x| x.id == me && x.arm_broken());
             let (broke, effect) = if arm { ("Kolun kırıldı!", "Yarı yük taşırsın.") } else { ("Bacağın kırıldı!", "Yavaş yürürsün.") };
-            format!("{broke} {effect} İki dal ve iki lifle kırık tahtası yap, kırığa bağla: üç kat hızlı kaynar.")
+            let risk = if w.settings.difficulty == Difficulty::Realistic { " Atelsiz kaynarsa sakat kalabilirsin." } else { "" };
+            format!("{broke} {effect} İki dal ve iki lifle kırık tahtası yap, kırığa bağla: üç kat hızlı kaynar.{risk}")
         }
-        Event::WoundInfected(a) if *a == me => "Yaran iltihaplandı, ateşin çıktı. Şifalı ot çiğne, ateşin başında dinlen. Bir dahaki sefere yarayı sar.".into(),
+        Event::WoundInfected(a) if *a == me => {
+            let risk = if w.settings.difficulty == Difficulty::Realistic { " Şifalı ot, alkol ya da sabun kullanmazsan bir uzvunu kaybedebilirsin." } else { "" };
+            format!("Yaran iltihaplandı, ateşin çıktı. Şifalı ot çiğne, ateşin başında dinlen. Bir dahaki sefere yarayı sar.{risk}")
+        }
+        Event::LimbLost(a, part) if *a == me => match part {
+            BodyPart::Leg => "Bacağını kaybettin. Değnek yürümeni kolaylaştırır; tahta bacakla yeniden koşarsın.".into(),
+            _ => "Kolunu kaybettin. Yarı yük taşır, yavaş toplarsın. Kanca el bir kısmını geri verir.".into(),
+        },
+        Event::LimbLost(..) => return None,
         Event::CaveEntered(a) if *a == me => "Mağaradasın. Duvarı kazmak için kazmayla sağ tıkla. Çıkmak için ağza yürü ya da “Çıkışa git”e tıkla.".into(),
         Event::CaveLevel { agent, level } if *agent == me => format!("{level}. kata indin. Daha derin: damarlar zengin, tavan daha tehlikeli."),
         Event::CaveDark(a) if *a == me => "Işık söndü. Görüş iki karoya düştü.".into(),
@@ -1022,7 +1035,7 @@ fn draw_body(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent) {
             } else if depth == 1 {
                 chip(ui, "Sığ suda", Color32::from_rgb(22, 50, 84), Color32::from_rgb(150, 200, 250));
             }
-            if me.injury > 0 || me.sick > 0 || me.broken > 0 || !me.body.traits.active.is_empty() {
+            if me.injury > 0 || me.sick > 0 || me.broken > 0 || !me.body.traits.active.is_empty() || me.limb(BodyPart::Arm).is_some() || me.limb(BodyPart::Leg).is_some() {
                 ui.horizontal_wrapped(|ui| {
                     ui.set_max_width(180.0);
                     if me.injury > 0 {
@@ -1033,6 +1046,16 @@ fn draw_body(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent) {
                     }
                     if me.broken > 0 {
                         chip(ui, &format!("Kırık {} {} sn", if me.arm_broken() { "kol" } else { "bacak" }, me.broken / 60), Color32::from_rgb(84, 60, 24), Color32::from_rgb(240, 190, 110));
+                    }
+                    for (part, name) in [(BodyPart::Arm, "kol"), (BodyPart::Leg, "bacak")] {
+                        if let Some(state) = me.limb(part) {
+                            let text = match (part, state) {
+                                (BodyPart::Arm, PartState::Fitted) => "Kanca el".to_string(),
+                                (_, PartState::Fitted) => "Tahta bacak".to_string(),
+                                _ => format!("Kayıp {name}"),
+                            };
+                            chip(ui, &text, Color32::from_rgb(84, 60, 24), Color32::from_rgb(240, 190, 110));
+                        }
                     }
                     for t in &me.body.traits.active {
                         let (name, effect) = trait_text(t.kind);
@@ -1343,7 +1366,9 @@ fn draw_action_bar(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent, 
                         acts.push(UiAction::Cmd(CommandKind::Eat { item }));
                     }
                 // care: only when something is wrong and there is a cure in the bag
-                let care = (me.injury > 0 && (inv.get(ItemKind::Bandage) > 0 || inv.get(ItemKind::Alcohol) > 0)) || (me.sick > 0 && (inv.get(ItemKind::Alcohol) > 0 || inv.get(ItemKind::Soap) > 0)) || (me.broken > 0 && inv.get(ItemKind::Splint) > 0) || (me.sick > 0 && inv.get(ItemKind::Herb) > 0);
+                let care = (me.injury > 0 && (inv.get(ItemKind::Bandage) > 0 || inv.get(ItemKind::Alcohol) > 0)) || (me.sick > 0 && (inv.get(ItemKind::Alcohol) > 0 || inv.get(ItemKind::Soap) > 0)) || (me.broken > 0 && inv.get(ItemKind::Splint) > 0) || (me.sick > 0 && inv.get(ItemKind::Herb) > 0)
+                    || (me.limb(BodyPart::Leg) == Some(PartState::Lost) && inv.get(ItemKind::WoodenLeg) > 0)
+                    || (me.limb(BodyPart::Arm) == Some(PartState::Lost) && inv.get(ItemKind::HookHand) > 0);
                 if care {
                     ui.separator();
                 }
@@ -1356,7 +1381,12 @@ fn draw_action_bar(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent, 
                 if me.sick > 0 && inv.get(ItemKind::Soap) > 0 && btn(ui, Glyph::Plus, "Sabunla yıkan".into(), true) {
                     acts.push(UiAction::Cmd(CommandKind::Eat { item: ItemKind::Soap }));
                 }
-                if me.broken > 0 && inv.get(ItemKind::Splint) > 0 && btn(ui, Glyph::Leg, "Kırığı bağla".into(), true) {
+                for (item, part) in [(ItemKind::WoodenLeg, BodyPart::Leg), (ItemKind::HookHand, BodyPart::Arm)] {
+                    if me.limb(part) == Some(PartState::Lost) && inv.get(item) > 0 && btn(ui, Glyph::Plus, format!("{} tak", item_name(item)), true) {
+                        acts.push(UiAction::Cmd(CommandKind::Eat { item }));
+                    }
+                }
+                if me.broken > 0 && !me.body.parts.iter().flatten().any(|&s| s == PartState::Splinted) && inv.get(ItemKind::Splint) > 0 && btn(ui, Glyph::Leg, "Kırığı bağla".into(), true) {
                     acts.push(UiAction::Cmd(CommandKind::Eat { item: ItemKind::Splint }));
                 }
                 if me.sick > 0 && inv.get(ItemKind::Herb) > 0 && btn(ui, Glyph::Plus, "Ot çiğne".into(), true) {

@@ -1,5 +1,5 @@
 use crate::agents::{AgentKind, RouteStep};
-use crate::body::Cause;
+use crate::body::{BodyPart, Cause};
 use crate::buildings::{Requirement, Building, BuildingKind, Job};
 use crate::command::{AgentId, Command, CommandKind, NodeId};
 use crate::nav::{advance, walk_free, Free, Nav, Obstacles, Step, PATHS_PER_TICK};
@@ -631,6 +631,8 @@ pub enum Event {
     Poisoned(AgentId),
     /// The sun is wearing a thirsty person down (told every ten seconds).
     Overheating(AgentId),
+    /// An untreated break or fester cost an arm or a leg.
+    LimbLost(AgentId, crate::body::BodyPart),
     Rejected(AgentId, Reject),
     JobDone { building: u32 },
     Tamed(AgentKind),
@@ -1157,7 +1159,7 @@ impl Agent {
             self.kind.capacity()
         };
         let whole = base + bag + cart;
-        if self.arm_broken() { whole / 2 } else { whole }
+        whole * self.load_percent() / 100
     }
 
     #[cfg(test)]
@@ -2119,7 +2121,7 @@ impl World {
                 let a = &mut self.agents[idx];
                 if human {
                     // winded people cannot start running until they have caught some breath
-                    a.sprint = *on && a.stamina >= SPRINT_MIN_START && !a.leg_broken();
+                    a.sprint = *on && a.stamina >= SPRINT_MIN_START && a.can_run();
                     a.fly = *on && self.settings.difficulty == Difficulty::Creative && a.passage.is_none();
                 }
             }
@@ -2141,12 +2143,20 @@ impl World {
                     self.agents[idx].task = Task::Drink { tx: *tx, ty: *ty };
                 }
             }
+            CommandKind::Eat { item } if matches!(item, ItemKind::WoodenLeg | ItemKind::HookHand) => {
+                let a = &mut self.agents[idx];
+                let part = if *item == ItemKind::WoodenLeg { BodyPart::Leg } else { BodyPart::Arm };
+                if human && a.inventory.get(*item) > 0 && a.fit(part) {
+                    a.inventory.counts[*item as usize] -= 1;
+                }
+            }
             CommandKind::Eat { item: ItemKind::Splint } => {
                 let a = &mut self.agents[idx];
                 if human && a.broken > 0 && a.inventory.get(ItemKind::Splint) > 0 {
                     a.inventory.counts[ItemKind::Splint as usize] -= 1;
                     // bound up, the bone knits in a third of the time
                     a.broken /= 3;
+                    a.body.splint();
                     a.health = (a.health + 300).min(MAX_STAT);
                 }
             }
@@ -2158,6 +2168,7 @@ impl World {
                     if *item == ItemKind::Herb {
                         // bitter herbs settle the stomach
                         a.sick = (a.sick - 3_000).max(0);
+                        a.body.treat();
                         a.health = (a.health + 300).min(MAX_STAT);
                     } else {
                         a.injury = 0;
@@ -2170,6 +2181,7 @@ impl World {
                 let n = &mut a.inventory.counts[*item as usize];
                 if human && *n > 0 {
                     *n -= 1;
+                    a.body.treat();
                     if *item == ItemKind::Alcohol {
                         // spirit on a wound and a mouthful for the stomach: the wound is clean, the sickness eases
                         a.injury = 0;
@@ -3078,7 +3090,7 @@ impl World {
                     let life = tool.map_or(0, |t| tool_life(&t, &settings));
                     let blunt = a.kind == AgentKind::Human && tool.is_some_and(|t| life > 0 && a.wear_of(t.item) >= life);
                     // handier with each evolutionary step: 10% slower at stage 0, 10% faster at stage 5
-                    let need = (gather_ticks(n.kind, &a.inventory) * (110 - 4 * stage) / 100).max(1) * if blunt { 3 } else { 1 };
+                    let need = (gather_ticks(n.kind, &a.inventory) * (110 - 4 * stage) / 100 * a.work_percent() / 100).max(1) * if blunt { 3 } else { 1 };
                     if dist2(a.x, a.y, nx, ny) > REACH_MM * REACH_MM {
                         if matches!(advance(a, &mut nav, nx, ny), Step::Blocked) {
                             if a.kind == AgentKind::Human {
@@ -3850,6 +3862,8 @@ impl World {
             .collect();
         let mut died = Vec::new();
         let mut infected = Vec::new();
+        let mut lost = Vec::new();
+        let risky = settings_now.difficulty == Difficulty::Realistic;
         let mut overheating = Vec::new();
         let seed = self.seed;
         {
@@ -3946,9 +3960,6 @@ impl World {
                 if a.broken > 0 {
                     a.broken = (a.broken - heal).max(0);
                 }
-                if a.broken == 0 {
-                    a.body.mend();
-                }
                 if a.injury > 0 {
                     a.injury = (a.injury - heal).max(0);
                     if tick.is_multiple_of(6) {
@@ -3957,6 +3968,9 @@ impl World {
                     // a wound that closes by itself, never cleaned or bound, may fester
                     if a.injury == 0 && crate::rng::hash2(seed ^ 0x1FEC, a.id.0 as i32, (tick % 1_000_000) as i32) % 100 < INFECTION_PCT {
                         a.sick += a.sickness(5_000);
+                        if risky {
+                            a.body.fester(seed, tick);
+                        }
                         infected.push(a.id);
                     }
                 }
@@ -3968,6 +3982,10 @@ impl World {
                     if tick.is_multiple_of(12) {
                         a.hunger = (a.hunger - 1).max(0);
                     }
+                }
+                if let Some(part) = a.body.settle(a.broken == 0, a.sick == 0, risky, seed ^ u64::from(a.id.0), tick) {
+                    a.sprint &= a.can_run();
+                    lost.push((a.id, part));
                 }
                 // what was eaten lately fades; a lopsided diet caps how healthy the body gets
                 if a.kind == AgentKind::Human && tick.is_multiple_of(120) {
@@ -3986,6 +4004,7 @@ impl World {
             }
         }
         self.events.extend(overheating.into_iter().map(Event::Overheating));
+        self.events.extend(lost.into_iter().map(|(id, part)| Event::LimbLost(id, part)));
         for id in infected {
             self.events.push(Event::WoundInfected(id));
         }

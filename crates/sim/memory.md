@@ -1,14 +1,15 @@
 # sim: deterministic simulation core
 
 ## Status
-33 source files. Save format 34. `PROTOCOL` is 7.
+33 source files. Save format 35. `PROTOCOL` is 8.
 
 ## Decisions
+- Every new `ItemKind` needs a new `FORMAT_VERSION`: the state hash covers every item slot. Keep a fixture from the old build in `testdata/`.
 - Cave voxels come from the world seed and surface height; saves keep only changes (excavation, rubble).
 - Worlds above the eager line (4096 x 4096 tiles) are made in chunks; lowering the line breaks old saves and needs a new seed tag.
 
 ## Open work
-- Body and traits (`docs/design/body-and-traits.md`): 1a and 1b done (death causes, arm and leg breaks, random traits, heat, snake, bad berry). Balance numbers not measured by play.
+- Body and traits (`docs/design/body-and-traits.md`): 1a, 1b and 2a done (death causes, breaks, random traits, heat, snake, bad berry, permanent arm and leg loss in Realistic, three aids). 2b (eyes, ears, portrait scars) is not started. Balance numbers not measured by play.
 - Not checked: that no other file uses floats in simulation paths (counted by name only).
 
 ## Change log
