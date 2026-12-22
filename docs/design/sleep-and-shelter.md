@@ -2,6 +2,15 @@
 
 Durum: **onaylandı (2026-12-22)**. Açıkta uyku yok; tablodaki sayılar kullanılır.
 
+## Yapıldı (2026-12-22)
+Kod yazıldı, testler geçti. Ekranda ve oynanarak bakılmadı.
+- **Hız ölçüldü:** en yavaş durumda saniyede yaklaşık 20.000 tik. 20:00-06:00 arası 36.000 tiktir; yalnız hesap 2 saniyeden kısa sürer.
+- **Hız 24 kat:** 36.000 tik 25 saniyede, 8 saatlik gece 20 saniyede geçer. Bu, 24 katın hesabıdır; gerçek pencerede ölçülmedi.
+- **"Yarım dinlenme" şöyle yorumlandı:** ateş yanında yarı hızda dinlenilir ve uykusuzluk yarım günün altına inmez.
+- **"Barınağın içinde"** barınağın hemen yanı demektir. Bugün kimse binanın içine giremiyor.
+- Ateş gece sönerse uyuyan uyanır. Yeni yakılan ateşin odunu (20.000 tik) bütün geceye yetmez.
+- Çok oyunculuda yalnız **bağlı** oyuncular sayılır. Ayrılan oyuncunun bedeni geceyi tutmaz.
+
 ## Yol haritası (kullanıcı kararı, 2026-12-22)
 1. Uyku ve barınağın amacı (bu belge)
 2. Yürüyüş ve animasyon
