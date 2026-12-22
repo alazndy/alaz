@@ -29,6 +29,8 @@ pub mod world;
 mod tests;
 #[cfg(test)]
 mod surface_tests;
+#[cfg(test)]
+mod body_tests;
 
 pub use agents::{AgentKind, RouteStep};
 pub use caves::CaveView;

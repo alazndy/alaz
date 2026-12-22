@@ -15,7 +15,8 @@ const MAGIC: &[u8; 4] = b"ALAZ";
 /// File version for worlds with the original walkable caves.
 const LEGACY_CAVE_VERSION: u32 = 30;
 /// Unified world coordinates and coordinate-based cave edits.
-pub const FORMAT_VERSION: u32 = v33::VERSION;
+/// Format 34 is the format-33 payload followed by one `BodyState` per agent.
+pub const FORMAT_VERSION: u32 = 34;
 /// Natural caves save excavated voxels by their world coordinates.
 const NATURAL_CAVE_VERSION: u32 = 32;
 const PRE_RUBBLE_VERSION: u32 = 31;
@@ -86,7 +87,7 @@ fn decode(version: u32, payload: &[u8]) -> Result<SaveData, SaveError> {
 }
 
 fn readable(version: u32) -> bool {
-    matches!(version, FORMAT_VERSION | NATURAL_CAVE_VERSION | PRE_RUBBLE_VERSION | LEGACY_CAVE_VERSION | PRE_CAVE_VERSION | PRE_JOURNAL_VERSION | PRE_GRID_VERSION | PRE_INDUSTRY_VERSION | PRE_BURN_VERSION | PRE_FACING_VERSION | PRE_CHUNK_VERSION | PRE_NUTRITION_VERSION | PRE_WEAR_VERSION | PRE_EXT_VERSION | PRE_LOG_VERSION | PRE_PHYSICS_VERSION | LEGACY_VERSION)
+    matches!(version, FORMAT_VERSION | v33::VERSION | NATURAL_CAVE_VERSION | PRE_RUBBLE_VERSION | LEGACY_CAVE_VERSION | PRE_CAVE_VERSION | PRE_JOURNAL_VERSION | PRE_GRID_VERSION | PRE_INDUSTRY_VERSION | PRE_BURN_VERSION | PRE_FACING_VERSION | PRE_CHUNK_VERSION | PRE_NUTRITION_VERSION | PRE_WEAR_VERSION | PRE_EXT_VERSION | PRE_LOG_VERSION | PRE_PHYSICS_VERSION | LEGACY_VERSION)
 }
 const HEADER_LEN: usize = 4 + 4 + 8;
 
@@ -483,7 +484,18 @@ mod v33;
 
 fn decode_with_caves(version: u32, payload: &[u8]) -> Result<(SaveData, NaturalCaveEdits), SaveError> {
     match version {
-        FORMAT_VERSION => v33::decode(payload),
+        FORMAT_VERSION => {
+            let (mut data, edits, rest) = v33::decode(payload)?;
+            let bodies: Vec<crate::body::BodyState> = postcard::from_bytes(rest).map_err(|_| SaveError::Decode)?;
+            if bodies.len() != data.core.agents.len() {
+                return Err(SaveError::WorldMismatch);
+            }
+            for (a, body) in data.core.agents.iter_mut().zip(bodies) {
+                a.body = body;
+            }
+            Ok((data, edits))
+        }
+        v33::VERSION => v33::decode(payload).map(|(data, edits, _)| (data, edits)),
         NATURAL_CAVE_VERSION => postcard::from_bytes(payload).map_err(|_| SaveError::Decode),
         PRE_RUBBLE_VERSION => {
             let (data, dug) = postcard::from_bytes(payload).map_err(|_| SaveError::Decode)?;
@@ -584,7 +596,9 @@ impl World {
             cave_agents: Vec::new(),
         };
         let data = SaveData { core, air: self.air.clone(), bodies: self.bodies.clone(), ext };
-        let payload = v33::encode(data, self).expect("serialize save");
+        let mut payload = v33::encode(data, self).expect("serialize save");
+        let bodies: Vec<_> = self.agents.iter().map(|a| &a.body).collect();
+        payload.extend(postcard::to_allocvec(&bodies).expect("serialize bodies"));
         let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
@@ -714,7 +728,7 @@ impl World {
             }
         }
         for a in w.agents.iter_mut() {
-            if version != FORMAT_VERSION {
+            if version < v33::VERSION {
                 a.z = w.air.iter().find(|f| f.agent == a.id).map_or_else(
                     || i64::from(crate::map::elevation_at_mm(w.seed, a.x, a.y)),
                     |f| f.z.div_euclid(crate::physics::Q),
@@ -731,7 +745,7 @@ impl World {
                     let valid = crate::map::has_natural_caves(w.seed) && !w.natural_cave_rubble_at(tile)
                         && crate::cave_terrain::CaveNav::new(&w.map, &w.dug_cave).floor(tile);
                     if !valid {
-                        if version == FORMAT_VERSION {
+                        if version >= v33::VERSION {
                             return Err(SaveError::WorldMismatch);
                         }
                         w.agents[i].task = crate::world::Task::Idle;
@@ -746,7 +760,7 @@ impl World {
                 }
             }
         }
-        if version == FORMAT_VERSION {
+        if version >= v33::VERSION {
             let mut nav = crate::cave_terrain::CaveNav::new(&w.map, &w.dug_cave).with_rubble(&w.cave_rubble);
             for a in &w.agents {
                 if let Some(c) = a.cave_view() && (!crate::map::has_natural_caves(w.seed)
@@ -757,11 +771,24 @@ impl World {
         }
         // the hash covers every item slot and every falling thing, so an upgraded save cannot match the one it was
         // written with
-        if version == FORMAT_VERSION && w.hash() != data.state_hash {
+        if version >= v33::VERSION && w.hash() != data.state_hash {
             return Err(SaveError::HashMismatch);
         }
         Ok(w)
     }
+}
+
+/// The same world as format 33 wrote it: no bodies after the payload.
+#[cfg(test)]
+pub(crate) fn format_33_for_tests(world: &World) -> Vec<u8> {
+    let bytes = world.to_bytes();
+    let (_, _, rest) = v33::decode(&bytes[HEADER_LEN..]).unwrap();
+    let payload = &bytes[HEADER_LEN..bytes.len() - rest.len()];
+    let mut out = MAGIC.to_vec();
+    out.extend_from_slice(&v33::VERSION.to_le_bytes());
+    out.extend_from_slice(&checksum(payload).to_le_bytes());
+    out.extend_from_slice(payload);
+    out
 }
 
 #[cfg(test)]

@@ -80,7 +80,7 @@ pub(crate) fn walk_speed(a: &crate::world::Agent, water_depth: u8) -> i64 {
         _ => speed,
     }
     .max(1);
-    if a.broken > 0 {
+    if a.leg_broken() {
         speed = (speed * 55 / 100).max(1);
     }
     (speed * (1_000 - i64::from(a.inventory.gear().burden)) / 1_000).max(1)

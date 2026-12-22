@@ -1,6 +1,6 @@
 # Ölüm nedenleri, özellikler ve kalıcı hasar (Aşama 1)
 
-Durum: **onay bekliyor**. Yalnız iskelet var (`crates/sim/src/body.rs`, `traits.rs`). Oyun davranışı değişmedi.
+Durum: **onaylandı**. 1a yapıldı (2026-12-22, `feat/body-1a`). 1b bekliyor; `traits.rs` hâlâ iskelet.
 
 ## Verilmiş kararlar
 - Özellik yalnız ölümde gelir, rastgeledir, iyi de olabilir kötü de. (Önceki "hayatta kalınan hasar da özellik verir" kararının yerine geçti.)
@@ -17,7 +17,7 @@ Durum: **onay bekliyor**. Yalnız iskelet var (`crates/sim/src/body.rs`, `traits
 
 | Bugünkü yer | Neden |
 |---|---|
-| `world.rs` `run_needs`: açlık, susuzluk, soğuk (tek satırda toplanıyor) | üç ayrı çağrı, sıra: soğuk, açlık, susuzluk |
+| `world.rs` `run_needs`: açlık, susuzluk, soğuk (tek satırda toplanıyor) | üç ayrı çağrı, sıra: susuzluk, açlık, soğuk (aynı anda öldürürlerse ilki yazılır) |
 | `world.rs` `run_needs`: boğulma, kanama, hastalık | `Drowning`, `Bleeding`, `Sickness` |
 | `world.rs` kurt ısırığı | `Wolf` |
 | `physics.rs` düşme / yuvarlanan taş ve devrilen ağaç | `Fall` / `Blow` |

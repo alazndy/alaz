@@ -767,11 +767,11 @@ impl World {
     fn natural_rockfall(&mut self, ai: usize, from: CaveTile, depth: u8, salt: u64) {
         let a = &mut self.agents[ai];
         let blow = a.inventory.gear().blow;
-        a.health -= Gear::cut(1_500, blow);
+        a.hurt(Gear::cut(1_500, blow), crate::body::Cause::Blow);
         a.injury += Gear::cut(600, blow);
         self.events.push(Event::CaveRockfall(a.id));
         if depth >= 2 && salt.is_multiple_of(2) && a.broken == 0 {
-            a.broken = BREAK_TICKS;
+            a.fracture(crate::body::BodyPart::Leg, salt as usize >> 1);
             self.events.push(Event::Fractured(a.id));
         }
         finish_task(a);

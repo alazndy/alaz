@@ -110,14 +110,15 @@ pub(super) fn encode(data: OldSaveData, world: &World) -> postcard::Result<Vec<u
     })
 }
 
-pub(super) fn decode(payload: &[u8]) -> Result<(OldSaveData, NaturalCaveEdits), SaveError> {
-    let SaveData {
+/// Also returns the bytes after the format-33 payload: format 34 keeps the bodies there.
+pub(super) fn decode(payload: &[u8]) -> Result<(OldSaveData, NaturalCaveEdits, &[u8]), SaveError> {
+    let (SaveData {
         core,
         air,
         bodies,
         ext,
         cave_edits,
-    } = postcard::from_bytes::<SaveData>(payload).map_err(|_| SaveError::Decode)?;
+    }, rest) = postcard::take_from_bytes::<SaveData>(payload).map_err(|_| SaveError::Decode)?;
     for a in &core.agents {
         let z = a.position.z_mm;
         if a.passage.is_some() && (!(-95_000..=70_000).contains(&z) || z.rem_euclid(1_000) != 0) {
@@ -133,6 +134,7 @@ pub(super) fn decode(payload: &[u8]) -> Result<(OldSaveData, NaturalCaveEdits), 
             ext: ext.upgrade(),
         },
         cave_edits,
+        rest,
     ))
 }
 
@@ -222,6 +224,7 @@ impl SavedAgent {
             wear: Vec::new(),
             nutrition: [600; 3],
             seated: None,
+            body: Default::default(),
             passage: a.passage.map(|c| CavePassage {
                 light: c.light,
                 leaving: c.leaving,

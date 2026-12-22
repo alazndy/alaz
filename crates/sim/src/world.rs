@@ -1,4 +1,5 @@
 use crate::agents::{AgentKind, RouteStep};
+use crate::body::Cause;
 use crate::buildings::{Requirement, Building, BuildingKind, Job};
 use crate::command::{AgentId, Command, CommandKind, NodeId};
 use crate::nav::{advance, walk_free, Free, Nav, Obstacles, Step, PATHS_PER_TICK};
@@ -310,7 +311,7 @@ pub struct Agent {
     pub(crate) route_try: u8,
     /// Bleeding and sickness: ticks left. They drain health and fade faster near warmth.
     pub injury: i32,
-    /// A broken leg: ticks until it has knit. Walking is slow meanwhile.
+    /// A broken bone: ticks until it has knit. `body.parts` says which; a leg slows, an arm halves the load.
     pub broken: i32,
     /// Running, and the breath left for it (0..=MAX_STAT).
     pub sprint: bool,
@@ -343,6 +344,9 @@ pub struct Agent {
     /// Sitting at the evening fire, where (the sitting ends when the person moves). Not saved.
     #[serde(skip)]
     pub seated: Option<(i64, i64)>,
+    /// Damaged parts, what last hurt, and traits. Saved after the format-33 payload.
+    #[serde(skip)]
+    pub body: crate::body::BodyState,
     /// Floor contact and lighting at the current world position.
     #[serde(skip)]
     pub(crate) passage: Option<CavePassage>,
@@ -616,7 +620,7 @@ pub enum Reject {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Discovered(Discovery),
-    Died(AgentId),
+    Died(AgentId, Cause),
     Rejected(AgentId, Reject),
     JobDone { building: u32 },
     Tamed(AgentKind),
@@ -1112,6 +1116,7 @@ impl Agent {
             wear: Vec::new(),
             nutrition: half_fed(),
             seated: None,
+            body: Default::default(),
             passage: None,
         }
     }
@@ -1141,7 +1146,8 @@ impl Agent {
         } else {
             self.kind.capacity()
         };
-        base + bag + cart
+        let whole = base + bag + cart;
+        if self.arm_broken() { whole / 2 } else { whole }
     }
 
     #[cfg(test)]
@@ -2098,7 +2104,7 @@ impl World {
                 let a = &mut self.agents[idx];
                 if human {
                     // winded people cannot start running until they have caught some breath
-                    a.sprint = *on && a.stamina >= SPRINT_MIN_START && a.broken == 0;
+                    a.sprint = *on && a.stamina >= SPRINT_MIN_START && !a.leg_broken();
                     a.fly = *on && self.settings.difficulty == Difficulty::Creative && a.passage.is_none();
                 }
             }
@@ -2893,7 +2899,7 @@ impl World {
                     }
                 }
                 Task::Split { body, progress } => {
-                    let cap = a.kind.capacity();
+                    let cap = a.capacity();
                     let Some(b) = bodies.iter_mut().find(|b| b.id == body && b.kind == crate::physics::BodyKind::Tree && b.wood > 0) else {
                         a.task = Task::Idle;
                         seek.push(ai);
@@ -2954,7 +2960,7 @@ impl World {
                     }
                 }
                 Task::Pick { body, progress } => {
-                    let cap = a.kind.capacity();
+                    let cap = a.capacity();
                     let Some(bi) = bodies.iter().position(|b| b.id == body && b.kind == crate::physics::BodyKind::Piece) else {
                         a.task = Task::Idle;
                         seek.push(ai);
@@ -3175,7 +3181,7 @@ impl World {
     /// Go on to the nearest piece lying about that nobody else is already after, if any is near.
     fn seek_piece(&mut self, ai: usize) {
         let a = &self.agents[ai];
-        if !matches!(a.task, Task::Idle) || a.inventory.is_full(a.kind.capacity()) {
+        if !matches!(a.task, Task::Idle) || a.inventory.is_full(a.capacity()) {
             return;
         }
         let taken: Vec<u32> = self.agents.iter().filter_map(|o| if let Task::Pick { body, .. } = o.task { Some(body) } else { None }).collect();
@@ -3763,7 +3769,7 @@ impl World {
         for ai in bites {
             let a = &mut self.agents[ai];
             let bite = a.inventory.gear().bite;
-            a.health -= crate::rules::Gear::cut(WOLF_BITE_DAMAGE / mercy, bite);
+            a.hurt(crate::rules::Gear::cut(WOLF_BITE_DAMAGE / mercy, bite), Cause::Wolf);
             a.injury += crate::rules::Gear::cut(WOLF_BITE_BLEED / mercy, bite);
             let id = a.id;
             self.events.push(Event::Bitten(id));
@@ -3868,8 +3874,10 @@ impl World {
                 a.warmth = if a.warmth > target { (a.warmth - 1).max(target) } else { (a.warmth + 3).min(target) };
 
                 if tick.is_multiple_of(10) {
-                    let harm = (a.hunger == 0) as i32 + (a.thirst == 0) as i32 + (a.warmth < 500) as i32;
-                    a.health -= harm;
+                    // the one that reaches zero is named at death: thirst before hunger before cold
+                    a.hurt((a.thirst == 0) as i32, Cause::Thirst);
+                    a.hurt((a.hunger == 0) as i32, Cause::Hunger);
+                    a.hurt((a.warmth < 500) as i32, Cause::Cold);
                 }
                 let warm_spot = heat.iter().any(|&(hx, hy, r, _)| dist2(hx, hy, a.x, a.y) <= r * r);
                 let heal = if warm_spot { 3 } else { 1 };
@@ -3886,7 +3894,7 @@ impl World {
                     a.sprint = false;
                     a.warmth = (a.warmth - 2).max(0);
                     if a.stamina == 0 && tick.is_multiple_of(2) {
-                        a.health -= 5;
+                        a.hurt(5, Cause::Drowning);
                     }
                 } else if depth == 1 && tick.is_multiple_of(3) {
                     a.warmth = (a.warmth - 1).max(0);
@@ -3907,10 +3915,13 @@ impl World {
                 if a.broken > 0 {
                     a.broken = (a.broken - heal).max(0);
                 }
+                if a.broken == 0 {
+                    a.body.mend();
+                }
                 if a.injury > 0 {
                     a.injury = (a.injury - heal).max(0);
                     if tick.is_multiple_of(6) {
-                        a.health -= 1;
+                        a.hurt(1, Cause::Bleeding);
                     }
                     // a wound that closes by itself, never cleaned or bound, may fester
                     if a.injury == 0 && crate::rng::hash2(seed ^ 0x1FEC, a.id.0 as i32, (tick % 1_000_000) as i32) % 100 < INFECTION_PCT {
@@ -3921,7 +3932,7 @@ impl World {
                 if a.sick > 0 {
                     a.sick = (a.sick - heal).max(0);
                     if tick.is_multiple_of(30) {
-                        a.health -= 1;
+                        a.hurt(1, Cause::Sickness);
                     }
                     if tick.is_multiple_of(12) {
                         a.hunger = (a.hunger - 1).max(0);
@@ -3938,17 +3949,18 @@ impl World {
                     a.health = (a.health + 1).min(cap);
                 }
                 if a.health <= 0 {
-                    died.push(a.id);
+                    // only the dev demo lowers health without `hurt`
+                    died.push((a.id, a.body.last_cause.unwrap_or(Cause::Blow)));
                 }
             }
         }
         for id in infected {
             self.events.push(Event::WoundInfected(id));
         }
-        for id in died {
+        for (id, cause) in died {
             // Hardcore/save-reload is decided by the front end; the sim itself respawns with nothing.
             self.agents[id.0 as usize] = Agent::new(id, self.seed, spawn.0, spawn.1);
-            self.events.push(Event::Died(id));
+            self.events.push(Event::Died(id, cause));
             self.clear_wolves_around(spawn);
         }
     }
@@ -4898,6 +4910,12 @@ impl World {
             feed(a.hunger as u64);
             feed(a.injury as u64);
             feed(a.broken as u64);
+            // nothing is fed for an untouched body, so a format-33 save still matches its stored hash
+            if a.body != Default::default() {
+                for byte in postcard::to_allocvec(&a.body).expect("serialize body") {
+                    feed(u64::from(byte));
+                }
+            }
             feed(a.stamina as u64 | (a.sprint as u64) << 32);
             feed(a.path.len() as u64 | (a.generation as u64) << 40);
             for &(k, n) in &a.wear {

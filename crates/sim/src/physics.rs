@@ -6,10 +6,11 @@
 //! Integer maths only (positions in 1/256 mm), so every peer computes the same falls.
 
 use crate::agents::AgentKind;
+use crate::body::{BodyPart, Cause};
 use crate::command::AgentId;
 use crate::map::{elevation_at_mm, Terrain, CLIFF_MM, TILE_MM};
 use crate::rng::hash2;
-use crate::world::{Event, Task, World, BREAK_TICKS, MAX_STAT};
+use crate::world::{Event, Task, World, MAX_STAT};
 use serde::{Deserialize, Serialize};
 
 /// Sub-millimetre steps: positions and speeds in the air are kept in 1/256 mm.
@@ -208,7 +209,7 @@ impl World {
     /// Spring up. Moving people take their speed with them; the breath runs short if they keep at it.
     pub(crate) fn jump(&mut self, idx: usize) {
         let a = &self.agents[idx];
-        if a.kind != AgentKind::Human || a.broken > 0 || a.stamina < JUMP_STAMINA || a.cave_view().is_some() || matches!(a.task, Task::Craft { .. }) || self.airborne(a.id).is_some() {
+        if a.kind != AgentKind::Human || a.leg_broken() || a.stamina < JUMP_STAMINA || a.cave_view().is_some() || matches!(a.task, Task::Craft { .. }) || self.airborne(a.id).is_some() {
             return;
         }
         let mut speed = a.kind.speed_mm();
@@ -344,11 +345,10 @@ impl World {
             }
             let a = &mut self.agents[ai];
             let hurt = ((drop - SAFE_FALL_MM) * MAX_STAT as i64 / (LETHAL_FALL_MM - SAFE_FALL_MM)) as i32;
-            a.health -= crate::rules::Gear::cut(hurt, a.inventory.gear().fall);
+            a.hurt(crate::rules::Gear::cut(hurt, a.inventory.gear().fall), Cause::Fall);
             let unlucky = hash2(seed ^ 0xFA11, id.0 as i32, self.tick as i32) % (BREAK_FALL_MM - SAFE_FALL_MM) as u64;
             if a.broken == 0 && (drop >= BREAK_FALL_MM || (unlucky as i64) < drop - SAFE_FALL_MM) {
-                a.broken = BREAK_TICKS;
-                a.sprint = false;
+                a.fracture(BodyPart::Leg, id.0 as usize + self.tick as usize);
                 self.events.push(Event::Fractured(id));
             }
             self.events.push(Event::Fell { agent: id, height_mm: drop as i32 });
@@ -510,10 +510,11 @@ impl World {
         for (ai, dmg, breaks, tree) in hits {
             let a = &mut self.agents[ai];
             let id = a.id;
-            a.health -= crate::rules::Gear::cut(dmg, a.inventory.gear().blow);
+            a.hurt(crate::rules::Gear::cut(dmg, a.inventory.gear().blow), Cause::Blow);
             if breaks && a.broken == 0 {
-                a.broken = BREAK_TICKS;
-                a.sprint = false;
+                let roll = hash2(self.seed ^ 0xB10F, id.0 as i32, self.tick as i32);
+                let part = if roll & 1 == 0 { BodyPart::Arm } else { BodyPart::Leg };
+                a.fracture(part, (roll >> 1) as usize);
                 self.events.push(Event::Fractured(id));
             }
             self.events.push(if tree { Event::Crushed(id) } else { Event::RockHit(id) });

@@ -169,7 +169,7 @@ impl World {
                     }
                     Event::Tamed(k) => Some(Entry::Tamed(k)),
                     Event::WorkerReady(k) => Some(Entry::Born(k)),
-                    Event::Died(_) => Some(Entry::Died),
+                    Event::Died(..) => Some(Entry::Died),
                     Event::Bitten(_) => Some(Entry::Hazard { kind: Hazard::Bite, n: 1 }),
                     Event::Fractured(_) => Some(Entry::Hazard { kind: Hazard::Fracture, n: 1 }),
                     Event::WoundInfected(_) => Some(Entry::Hazard { kind: Hazard::Infection, n: 1 }),

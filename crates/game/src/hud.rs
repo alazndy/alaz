@@ -1,4 +1,5 @@
 use alaz_render::egui::{self, Align2, Color32, Rect, RichText, Stroke};
+use alaz_sim::body::Cause;
 use alaz_sim::rules::rules;
 use alaz_sim::time::{minute_of_day, TICKS_PER_SECOND};
 use alaz_sim::world::MAX_STAT;
@@ -367,13 +368,35 @@ pub fn step_text(step: &RouteStep, w: &World) -> String {
     }
 }
 
+pub fn death_text(cause: Cause) -> &'static str {
+    match cause {
+        Cause::Hunger => "Açlıktan öldün.",
+        Cause::Thirst => "Susuzluktan öldün.",
+        Cause::Cold => "Donarak öldün.",
+        Cause::Wolf => "Kurtlar seni öldürdü.",
+        Cause::Bleeding => "Kan kaybından öldün.",
+        Cause::Sickness => "Hastalıktan öldün.",
+        Cause::Fall => "Düşerek öldün.",
+        Cause::Drowning => "Boğuldun.",
+        Cause::Fire => "Yanarak öldün.",
+        Cause::Blow => "Başına gelen darbeden öldün.",
+        Cause::Heat => "Sıcak çarpmasından öldün.",
+        Cause::Snake => "Yılan zehrinden öldün.",
+        Cause::PoisonPlant => "Zehirli bitkiden öldün.",
+    }
+}
+
 pub fn event_hint(e: &Event, w: &World, me: AgentId) -> Option<String> {
     Some(match e {
         Event::CaveRockfall(a) if *a == me => "Tavandan taşlar yağdı! Yaralandın. Daha derinde tavan daha tehlikeli.".into(),
         Event::CaveLeft { agent, dark } if *agent == me => {
             if *dark { "Meşale söndü. Karanlıkta emekleyerek çıktın, sıyrıklar aldın.".into() } else { "Mağaranın ağzına döndün.".into() }
         }
-        Event::Fractured(a) if *a == me => "Bacağın kırıldı! Yavaş yürürsün. İki dal ve iki lifle kırık tahtası yap, bacağına bağla: üç kat hızlı kaynar.".into(),
+        Event::Fractured(a) if *a == me => {
+            let arm = w.agents.iter().any(|x| x.id == me && x.arm_broken());
+            let (broke, effect) = if arm { ("Kolun kırıldı!", "Yarı yük taşırsın.") } else { ("Bacağın kırıldı!", "Yavaş yürürsün.") };
+            format!("{broke} {effect} İki dal ve iki lifle kırık tahtası yap, kırığa bağla: üç kat hızlı kaynar.")
+        }
         Event::WoundInfected(a) if *a == me => "Yaran iltihaplandı, ateşin çıktı. Şifalı ot çiğne, ateşin başında dinlen. Bir dahaki sefere yarayı sar.".into(),
         Event::CaveEntered(a) if *a == me => "Mağaradasın. Duvarı kazmak için kazmayla sağ tıkla. Çıkmak için ağza yürü ya da “Çıkışa git”e tıkla.".into(),
         Event::CaveLevel { agent, level } if *agent == me => format!("{level}. kata indin. Daha derin: damarlar zengin, tavan daha tehlikeli."),
@@ -500,7 +523,7 @@ pub fn event_hint(e: &Event, w: &World, me: AgentId) -> Option<String> {
         Event::Camped(a) if *a == me => "Ateşin başında oturdun: üşümen ve yorgunluğun geçti. Yarın için bir hedef seçebilirsin.".into(),
         Event::GoalDone(g) => format!("Günün hedefi tamam: {}", crate::journal_ui::goal_text(*g)),
         Event::Built { .. } | Event::Gathered { .. } | Event::Camped(_) => return None,
-        Event::Died(_) => "Dayanamadın. Her şeyi bırakıp yeniden başladın.".into(),
+        Event::Died(_, cause) => format!("{} Her şeyi bırakıp yeniden başladın.", death_text(*cause)),
         Event::Rejected(_, why) => match why {
             Reject::NotLearned => "Bunu henüz bilmiyorsun.".into(),
             Reject::NoMaterials => "Malzeme yetmiyor.".into(),
@@ -986,7 +1009,7 @@ fn draw_body(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent) {
                         chip(ui, crate::lang::stat_word(w, "Hastasın"), Color32::from_rgb(54, 66, 22), Color32::from_rgb(196, 224, 110));
                     }
                     if me.broken > 0 {
-                        chip(ui, &format!("Kırık bacak {} sn", me.broken / 60), Color32::from_rgb(84, 60, 24), Color32::from_rgb(240, 190, 110));
+                        chip(ui, &format!("Kırık {} {} sn", if me.arm_broken() { "kol" } else { "bacak" }, me.broken / 60), Color32::from_rgb(84, 60, 24), Color32::from_rgb(240, 190, 110));
                     }
                 });
             }

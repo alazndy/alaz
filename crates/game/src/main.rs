@@ -2123,7 +2123,7 @@ impl App {
             for e in &events {
                 let mine = match e {
                     alaz_sim::Event::Struck { agent, .. } | alaz_sim::Event::Crafted { agent, .. } | alaz_sim::Event::Rejected(agent, _) | alaz_sim::Event::Bitten(agent) => *agent == me,
-                    alaz_sim::Event::Died(agent) => *agent == me,
+                    alaz_sim::Event::Died(agent, _) => *agent == me,
                     alaz_sim::Event::Discovered(_) | alaz_sim::Event::Milestone(_) => true,
                     _ => false,
                 };
@@ -2139,7 +2139,7 @@ impl App {
                 }
             }
         }
-        let died_me = events.iter().any(|e| matches!(e, alaz_sim::Event::Died(id) if *id == me));
+        let died_me = events.iter().any(|e| matches!(e, alaz_sim::Event::Died(id, _) if *id == me));
         if died_me && matches!(self.net, Net::Solo) && !self.no_save {
             self.handle_death();
         } else {
@@ -2151,10 +2151,10 @@ impl App {
                     _ => true,
                 })
                 .filter_map(|e| match e {
-                    alaz_sim::Event::Died(id) if coop => Some(if *id == me {
-                        "Dayanamadın. Başlangıç noktasında, eşyasız yeniden doğdun.".to_string()
+                    alaz_sim::Event::Died(id, cause) if coop => Some(if *id == me {
+                        format!("{} Başlangıç noktasında, eşyasız yeniden doğdun.", hud::death_text(*cause))
                     } else {
-                        format!("{}. oyuncu düştü ve başlangıçta yeniden doğdu.", id.0 + 1)
+                        format!("{}. oyuncu öldü ve başlangıçta yeniden doğdu.", id.0 + 1)
                     }),
                     _ => hud::event_hint(e, &self.world, me),
                 })
@@ -2243,7 +2243,7 @@ impl App {
                     E::Discovered(_) | E::GoalDone(_) => a.play(audio::Sfx::Chime),
                     E::Milestone(alaz_sim::Milestone::Visitor) => a.play(audio::Sfx::Bark),
                     E::Milestone(_) => a.play(audio::Sfx::Fanfare),
-                    E::Died(id) if *id == self.me => a.play(audio::Sfx::Hurt),
+                    E::Died(id, _) if *id == self.me => a.play(audio::Sfx::Hurt),
                     E::Tamed(_) | E::WorkerReady(_) => a.play(audio::Sfx::Tame),
                     E::JobDone { .. } => a.play(audio::Sfx::Ding),
                     E::Hunted { agent, .. } if *agent == self.me => a.play(audio::Sfx::Hit),

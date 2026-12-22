@@ -480,7 +480,7 @@ fn exposure_kills_and_respawns() {
     for _ in 0..200 {
         w.step(&[]);
     }
-    assert!(w.take_events().iter().any(|e| matches!(e, Event::Died(_))));
+    assert!(w.take_events().iter().any(|e| matches!(e, Event::Died(..))));
     assert_eq!(w.agents[0].health, MAX_STAT);
 }
 
@@ -2055,7 +2055,7 @@ fn survival_session(seed: u64, days: u64) -> (u64, u32) {
             }
         }
         bites += evs.iter().filter(|e| matches!(e, Event::Bitten(_))).count() as u32;
-        if evs.iter().any(|e| matches!(e, Event::Died(_))) {
+        if evs.iter().any(|e| matches!(e, Event::Died(..))) {
             deaths += 1;
             if deaths == 1 {
                 println!("seed {seed}: died at t={t} (day {} {}%) before (health,hunger,thirst,warmth,buildings,wood,berries)={snap:?} water={water:?} fire={fire:?}", w.day(), (t % TICKS_PER_DAY) * 100 / TICKS_PER_DAY);
@@ -7250,7 +7250,7 @@ fn the_journal_survives_a_save_and_an_older_save_loads_without_one() {
     c.step(&[]);
     assert!(c.journal.started, "the journal takes its bearings from the loaded world");
     assert!(c.journal.find(Discovery::SharpStone).is_some_and(|f| f.day == crate::journal::UNKNOWN_DAY), "what was known before is marked as such");
-    assert_eq!(crate::save::FORMAT_VERSION, 33);
+    assert_eq!(crate::save::FORMAT_VERSION, 34);
 }
 
 #[test]

@@ -147,7 +147,7 @@ impl Script {
                 }
                 Event::Discovered(d) => Some(format!("discovered: {d:?}")),
                 Event::Milestone(m) => Some(format!("milestone: {m:?}")),
-                Event::Died(a) if *a == me => Some("DIED".to_string()),
+                Event::Died(a, _) if *a == me => Some("DIED".to_string()),
                 Event::Bitten(a) if *a == me => Some("bitten".to_string()),
                 _ => None,
             };

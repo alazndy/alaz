@@ -287,7 +287,7 @@ impl World {
         for a in self.agents.iter_mut().filter(|a| a.passage.is_none()) {
             let k = (a.x.div_euclid(TILE_MM) as i32, a.y.div_euclid(TILE_MM) as i32);
             if self.burn.get(&k).is_some_and(|b| b.fire) {
-                a.health -= crate::rules::Gear::cut(FIRE_HURT, a.inventory.gear().fire);
+                a.hurt(crate::rules::Gear::cut(FIRE_HURT, a.inventory.gear().fire), crate::body::Cause::Fire);
                 if t.is_multiple_of(FIRE_STEP * 4) {
                     hurt.push(a.id);
                 }
@@ -317,7 +317,7 @@ impl World {
             let gear = a.inventory.gear();
             let chance = crate::rules::Gear::cut(SLIP_PERMILLE as i32, gear.grip) as u64;
             if crate::rng::hash2(self.seed ^ 0x51F, a.id.0 as i32, (t / 10) as i32) % 1000 < chance {
-                a.health -= crate::rules::Gear::cut(250, gear.fall);
+                a.hurt(crate::rules::Gear::cut(250, gear.fall), crate::body::Cause::Fall);
                 a.stamina = (a.stamina - 1500).max(0);
                 a.sprint = false;
                 a.task = Task::Idle;
