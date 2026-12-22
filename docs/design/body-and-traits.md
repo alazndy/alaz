@@ -1,6 +1,6 @@
 # Ölüm nedenleri, özellikler ve kalıcı hasar (Aşama 1)
 
-Durum: **onaylandı**. 1a yapıldı (2026-12-22, `feat/body-1a`). 1b bekliyor; `traits.rs` hâlâ iskelet.
+Durum: **onaylandı**. 1a ve 1b yapıldı (2026-12-22, `feat/body-1a`). Denge sayıları oynanarak ölçülmedi.
 
 ## Verilmiş kararlar
 - Özellik yalnız ölümde gelir, rastgeledir, iyi de olabilir kötü de. (Önceki "hayatta kalınan hasar da özellik verir" kararının yerine geçti.)
@@ -51,8 +51,8 @@ Her ölümde aşağıdaki listeden **bir** özellik rastgele çekilir. İyi ve k
 | Neden | Ne zaman | Etki |
 |---|---|---|
 | Sıcak çarpması | 25 °C üstü, su 2000 altında, açıkta ve suda değil (en sıcak an yaz, 27 °C) | susuzluk gibi yavaş hasar |
-| Yılan | ilkbahar ve yazda lif veya ot toplarken, %1 | hasar ve hastalık |
-| Zehirli bitki | meyve toplarken, %1 | hasar ve hastalık |
+| Yılan | ilkbahar ve yazda lif veya ot toplarken, %1 | 1500 hasar, 3600 tik hastalık |
+| Zehirli bitki | meyve toplarken, %1 | 800 hasar, 5400 tik hastalık |
 
 Şans hesapları `rng::hash2` ile yapılır. Her bilgisayar aynı sonucu bulur.
 

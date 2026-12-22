@@ -1,7 +1,10 @@
 //! What hurts a body and which parts of it are damaged. Design: `docs/design/body-and-traits.md`.
 
 use crate::agents::AgentKind;
-use crate::traits::Traits;
+use crate::command::AgentId;
+use crate::map::NodeKind;
+use crate::rng::hash2;
+use crate::traits::{Trait, Traits};
 use crate::world::{Agent, BREAK_TICKS};
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +70,15 @@ impl BodyState {
 impl Agent {
     /// The only place health goes down; remembers why. Harm to someone already dead keeps the first cause.
     pub fn hurt(&mut self, amount: i32, cause: Cause) {
+        let t = &self.body.traits;
+        let percent = match cause {
+            Cause::Wolf if t.has(Trait::Alert) => 70,
+            Cause::Wolf if t.has(Trait::ThinSkin) => 130,
+            Cause::Fall if t.has(Trait::GoatFoot) => 70,
+            Cause::Fall if t.has(Trait::Clumsy) => 130,
+            _ => 100,
+        };
+        let amount = amount * percent / 100;
         if amount <= 0 {
             return;
         }
@@ -74,6 +86,39 @@ impl Agent {
             self.body.last_cause = Some(cause);
         }
         self.health -= amount;
+    }
+
+    /// How long an illness of `ticks` lasts in this body.
+    pub fn sickness(&self, ticks: i32) -> i32 {
+        if self.body.traits.has(Trait::IronStomach) {
+            ticks * 60 / 100
+        } else if self.body.traits.has(Trait::WeakStomach) {
+            ticks * 140 / 100
+        } else {
+            ticks
+        }
+    }
+
+    /// Warmth lost on this tick while cooling.
+    pub(crate) fn chill(&self, tick: u64) -> i32 {
+        let even = tick.is_multiple_of(2) as i32;
+        if self.body.traits.has(Trait::ThickBlood) {
+            even
+        } else if self.body.traits.has(Trait::Chilly) {
+            1 + even
+        } else {
+            1
+        }
+    }
+
+    /// A snake's bite or a bad berry: a blow and an illness.
+    pub(crate) fn suffer(&mut self, cause: Cause) {
+        let (harm, sick) = match cause {
+            Cause::Snake => (1_500, 3_600),
+            _ => (800, 5_400),
+        };
+        self.hurt(harm, cause);
+        self.sick = self.sick.max(self.sickness(sick));
     }
 
     /// Break a bone. Only people break arms; a worker's break is always a leg.
@@ -95,4 +140,15 @@ impl Agent {
     pub fn leg_broken(&self) -> bool {
         self.broken > 0 && !self.arm_broken()
     }
+}
+
+/// What bites back while gathering, one time in a hundred: snakes in the grass of spring and summer, bad berries
+/// all year.
+pub fn gather_hazard(seed: u64, agent: AgentId, tick: u64, node: NodeKind, season: u8) -> Option<Cause> {
+    let cause = match node {
+        NodeKind::FiberPlant | NodeKind::HerbPatch if season < 2 => Cause::Snake,
+        NodeKind::BerryBush => Cause::PoisonPlant,
+        _ => return None,
+    };
+    hash2(seed ^ 0x5AA4E, agent.0 as i32, tick as i32).is_multiple_of(100).then_some(cause)
 }

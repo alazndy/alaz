@@ -248,6 +248,9 @@ const SPRINT_DRAIN: i32 = 8;
 const SPRINT_REGEN: i32 = 5;
 pub const BREAK_TICKS: i32 = 7_200;
 const INFECTION_PCT: u64 = 35;
+/// Heatstroke: this warm (tenths of a degree) or warmer, with less water than this.
+const HEAT_AMBIENT_X10: i32 = 250;
+const HEAT_THIRST: i32 = 2_000;
 mod cave_play;
 mod cave_natural;
 pub use cave_play::*;
@@ -621,6 +624,13 @@ pub enum Reject {
 pub enum Event {
     Discovered(Discovery),
     Died(AgentId, Cause),
+    /// A death taught this (good or bad).
+    TraitGained(AgentId, crate::traits::Trait),
+    SnakeBit(AgentId),
+    /// A bad berry.
+    Poisoned(AgentId),
+    /// The sun is wearing a thirsty person down (told every ten seconds).
+    Overheating(AgentId),
     Rejected(AgentId, Reject),
     JobDone { building: u32 },
     Tamed(AgentKind),
@@ -1752,7 +1762,12 @@ impl World {
 
     pub fn spawn_worker(&mut self, kind: AgentKind, x: i64, y: i64) -> AgentId {
         let id = AgentId(self.agents.len() as u32);
-        self.agents.push(Agent::with_kind(id, kind, self.seed, x, y));
+        let mut agent = Agent::with_kind(id, kind, self.seed, x, y);
+        // only people learn from dying, so only they need a birth time
+        if kind == AgentKind::Human {
+            agent.body.born_tick = self.tick;
+        }
+        self.agents.push(agent);
         id
     }
 
@@ -2201,10 +2216,10 @@ impl World {
                     }
                     match item {
                         // raw meat makes you sick; a hot meal helps you get over it
-                        ItemKind::RawMeat => a.sick = a.sick.max(RAW_MEAT_SICK_TICKS),
+                        ItemKind::RawMeat => a.sick = a.sick.max(a.sickness(RAW_MEAT_SICK_TICKS)),
                         ItemKind::CookedMeat | ItemKind::CookedFish | ItemKind::SmokedMeat | ItemKind::SmokedFish => a.sick /= 2,
                         // raw fish less so than raw meat
-                        ItemKind::RawFish => a.sick = a.sick.max(RAW_MEAT_SICK_TICKS / 2),
+                        ItemKind::RawFish => a.sick = a.sick.max(a.sickness(RAW_MEAT_SICK_TICKS / 2)),
                         _ => {}
                     }
                 }
@@ -3125,6 +3140,13 @@ impl World {
                         if a.kind == AgentKind::Human {
                             events.push(Event::Gathered { agent: a.id, item });
                         }
+                        if a.kind == AgentKind::Human && settings.difficulty != Difficulty::Creative {
+                            let season = crate::time::season(tick, settings.season_days as u64);
+                            if let Some(cause) = crate::body::gather_hazard(seed, a.id, tick, n.kind, season) {
+                                a.suffer(cause);
+                                events.push(if cause == Cause::Snake { Event::SnakeBit(a.id) } else { Event::Poisoned(a.id) });
+                            }
+                        }
                         // an apron-wearer's tools last longer: some strokes leave no mark
                         let spared = a.kind == AgentKind::Human && {
                             let save = a.inventory.gear().tool_save as u64;
@@ -3828,6 +3850,7 @@ impl World {
             .collect();
         let mut died = Vec::new();
         let mut infected = Vec::new();
+        let mut overheating = Vec::new();
         let seed = self.seed;
         {
             let natural_water: Vec<bool> = if self.agents.iter().any(|a| a.cave_view().is_some_and(|c| c.elevation_m() <= -60)) {
@@ -3871,7 +3894,7 @@ impl World {
                         target = target.max(if fire { MAX_STAT } else { SHELTER_WARMTH_FLOOR });
                     }
                 }
-                a.warmth = if a.warmth > target { (a.warmth - 1).max(target) } else { (a.warmth + 3).min(target) };
+                a.warmth = if a.warmth > target { (a.warmth - a.chill(tick)).max(target) } else { (a.warmth + 3).min(target) };
 
                 if tick.is_multiple_of(10) {
                     // the one that reaches zero is named at death: thirst before hunger before cold
@@ -3899,6 +3922,14 @@ impl World {
                 } else if depth == 1 && tick.is_multiple_of(3) {
                     a.warmth = (a.warmth - 1).max(0);
                 }
+                // out in the summer sun with too little water
+                if ambient >= HEAT_AMBIENT_X10 && a.thirst < HEAT_THIRST && !covered && depth == 0 && tick.is_multiple_of(10) {
+                    a.hurt(1, Cause::Heat);
+                    if tick.is_multiple_of(600) {
+                        overheating.push(a.id);
+                    }
+                }
+                a.body.traits.fade();
                 // breath: running burns it, standing or walking brings it back
                 if depth == 2 {
                 } else if a.sprint && matches!(a.task, Task::Move { .. } | Task::Gather { .. } | Task::Hunt { .. }) {
@@ -3925,7 +3956,7 @@ impl World {
                     }
                     // a wound that closes by itself, never cleaned or bound, may fester
                     if a.injury == 0 && crate::rng::hash2(seed ^ 0x1FEC, a.id.0 as i32, (tick % 1_000_000) as i32) % 100 < INFECTION_PCT {
-                        a.sick += 5_000;
+                        a.sick += a.sickness(5_000);
                         infected.push(a.id);
                     }
                 }
@@ -3954,13 +3985,25 @@ impl World {
                 }
             }
         }
+        self.events.extend(overheating.into_iter().map(Event::Overheating));
         for id in infected {
             self.events.push(Event::WoundInfected(id));
         }
         for (id, cause) in died {
             // Hardcore/save-reload is decided by the front end; the sim itself respawns with nothing.
-            self.agents[id.0 as usize] = Agent::new(id, self.seed, spawn.0, spawn.1);
+            let fresh = Agent::new(id, self.seed, spawn.0, spawn.1);
+            let old = std::mem::replace(&mut self.agents[id.0 as usize], fresh).body;
+            let (seed, tick, difficulty) = (self.seed, self.tick, self.settings.difficulty);
+            let body = &mut self.agents[id.0 as usize].body;
+            body.traits = old.traits;
+            body.born_tick = tick;
             self.events.push(Event::Died(id, cause));
+            // only a life of a day or more teaches anything: dying on purpose over and over draws nothing
+            if tick.saturating_sub(old.born_tick) >= TICKS_PER_DAY
+                && let Some(kind) = body.traits.on_death(seed, id, tick, difficulty)
+            {
+                self.events.push(Event::TraitGained(id, kind));
+            }
             self.clear_wolves_around(spawn);
         }
     }

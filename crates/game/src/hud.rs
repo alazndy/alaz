@@ -1,5 +1,6 @@
 use alaz_render::egui::{self, Align2, Color32, Rect, RichText, Stroke};
 use alaz_sim::body::Cause;
+use alaz_sim::traits::Trait;
 use alaz_sim::rules::rules;
 use alaz_sim::time::{minute_of_day, TICKS_PER_SECOND};
 use alaz_sim::world::MAX_STAT;
@@ -386,6 +387,20 @@ pub fn death_text(cause: Cause) -> &'static str {
     }
 }
 
+/// Name and what it does.
+pub fn trait_text(kind: Trait) -> (&'static str, &'static str) {
+    match kind {
+        Trait::Alert => ("Tetikte", "ısırıklar %30 az acıtır"),
+        Trait::ThinSkin => ("İnce deri", "ısırıklar %30 çok acıtır"),
+        Trait::ThickBlood => ("Kalın kanlı", "yarı hızda üşürsün"),
+        Trait::Chilly => ("Üşüyen", "daha hızlı üşürsün"),
+        Trait::IronStomach => ("Demir mide", "hastalık kısa sürer"),
+        Trait::WeakStomach => ("Hassas mide", "hastalık uzun sürer"),
+        Trait::GoatFoot => ("Keçi ayağı", "düşmeler %30 az acıtır"),
+        Trait::Clumsy => ("Sakar", "düşmeler %30 çok acıtır"),
+    }
+}
+
 pub fn event_hint(e: &Event, w: &World, me: AgentId) -> Option<String> {
     Some(match e {
         Event::CaveRockfall(a) if *a == me => "Tavandan taşlar yağdı! Yaralandın. Daha derinde tavan daha tehlikeli.".into(),
@@ -523,6 +538,14 @@ pub fn event_hint(e: &Event, w: &World, me: AgentId) -> Option<String> {
         Event::Camped(a) if *a == me => "Ateşin başında oturdun: üşümen ve yorgunluğun geçti. Yarın için bir hedef seçebilirsin.".into(),
         Event::GoalDone(g) => format!("Günün hedefi tamam: {}", crate::journal_ui::goal_text(*g)),
         Event::Built { .. } | Event::Gathered { .. } | Event::Camped(_) => return None,
+        Event::TraitGained(a, kind) if *a == me => {
+            let (name, effect) = trait_text(*kind);
+            format!("Bu ölümden bir iz kaldı: {name} ({effect}).")
+        }
+        Event::SnakeBit(a) if *a == me => "Yılan soktu! Hastalandın. Şifalı ot çiğne, ateşin başında dinlen.".into(),
+        Event::Poisoned(a) if *a == me => "Zehirli bir meyve yedin, miden bulanıyor. Şifalı ot çiğne.".into(),
+        Event::Overheating(a) if *a == me => "Sıcak çarpıyor! Su iç ya da gölgeye, barınağa gir.".into(),
+        Event::TraitGained(..) | Event::SnakeBit(_) | Event::Poisoned(_) | Event::Overheating(_) => return None,
         Event::Died(_, cause) => format!("{} Her şeyi bırakıp yeniden başladın.", death_text(*cause)),
         Event::Rejected(_, why) => match why {
             Reject::NotLearned => "Bunu henüz bilmiyorsun.".into(),
@@ -999,7 +1022,7 @@ fn draw_body(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent) {
             } else if depth == 1 {
                 chip(ui, "Sığ suda", Color32::from_rgb(22, 50, 84), Color32::from_rgb(150, 200, 250));
             }
-            if me.injury > 0 || me.sick > 0 || me.broken > 0 {
+            if me.injury > 0 || me.sick > 0 || me.broken > 0 || !me.body.traits.active.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.set_max_width(180.0);
                     if me.injury > 0 {
@@ -1010,6 +1033,10 @@ fn draw_body(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent) {
                     }
                     if me.broken > 0 {
                         chip(ui, &format!("Kırık {} {} sn", if me.arm_broken() { "kol" } else { "bacak" }, me.broken / 60), Color32::from_rgb(84, 60, 24), Color32::from_rgb(240, 190, 110));
+                    }
+                    for t in &me.body.traits.active {
+                        let (name, effect) = trait_text(t.kind);
+                        chip(ui, &format!("{name}: {effect}"), Color32::from_rgb(46, 40, 72), Color32::from_rgb(200, 185, 250));
                     }
                 });
             }

@@ -1,14 +1,14 @@
 # sim: deterministic simulation core
 
 ## Status
-33 source files. Save format 34. `PROTOCOL` is 6.
+33 source files. Save format 34. `PROTOCOL` is 7.
 
 ## Decisions
 - Cave voxels come from the world seed and surface height; saves keep only changes (excavation, rubble).
 - Worlds above the eager line (4096 x 4096 tiles) are made in chunks; lowering the line breaks old saves and needs a new seed tag.
 
 ## Open work
-- Body and traits (`docs/design/body-and-traits.md`): 1a done (death causes, arm and leg breaks). 1b (random traits, three new causes) waits until the user has played 1a.
+- Body and traits (`docs/design/body-and-traits.md`): 1a and 1b done (death causes, arm and leg breaks, random traits, heat, snake, bad berry). Balance numbers not measured by play.
 - Not checked: that no other file uses floats in simulation paths (counted by name only).
 
 ## Change log
