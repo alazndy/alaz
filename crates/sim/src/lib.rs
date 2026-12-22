@@ -2,6 +2,7 @@
 //! Positions are fixed-point integers (1 unit = 1 mm) to keep lockstep determinism.
 
 pub mod agents;
+pub mod body;
 pub mod buildings;
 pub mod camp;
 pub mod cave_terrain;
@@ -20,6 +21,7 @@ pub mod rules;
 pub mod save;
 pub mod surface;
 pub mod time;
+pub mod traits;
 pub mod wildlife;
 pub mod world;
 
