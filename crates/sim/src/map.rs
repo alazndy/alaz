@@ -343,6 +343,7 @@ pub enum ItemKind {
     Crutch,
     WoodenLeg,
     HookHand,
+    EarTrumpet,
 }
 
 impl ItemKind {
@@ -395,6 +396,7 @@ impl ItemKind {
                 | ItemKind::Crutch
                 | ItemKind::WoodenLeg
                 | ItemKind::HookHand
+                | ItemKind::EarTrumpet
         )
     }
 
@@ -408,7 +410,7 @@ impl ItemKind {
         crate::rules::rules().garment(self)
     }
 
-    pub const COUNT: usize = 170;
+    pub const COUNT: usize = 171;
     pub const ALL: [ItemKind; Self::COUNT] = [
         ItemKind::Stone,
         ItemKind::Wood,
@@ -580,6 +582,7 @@ impl ItemKind {
         ItemKind::Crutch,
         ItemKind::WoodenLeg,
         ItemKind::HookHand,
+        ItemKind::EarTrumpet,
     ];
 }
 

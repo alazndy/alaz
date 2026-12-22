@@ -282,7 +282,7 @@ fn a_fester_marks_one_sound_limb() {
     let mut w = person();
     w.agents[0].body.fester(3, 50);
     let p = w.agents[0].body.parts;
-    assert_eq!(p[..2].iter().flatten().filter(|&&s| s == PartState::Injured).count(), 1);
+    assert_eq!(p.iter().flatten().filter(|&&s| s == PartState::Injured).count(), 1);
 }
 
 #[test]
@@ -327,8 +327,51 @@ fn an_aid_with_nothing_to_fit_stays_in_the_bag() {
 /// Files written by the builds that used these formats: a natural-cave world with one person.
 #[test]
 fn saves_from_older_builds_still_load() {
-    for (name, bytes) in [("33", &include_bytes!("../testdata/format_33.alz")[..]), ("34", &include_bytes!("../testdata/format_34.alz")[..])] {
+    for (name, bytes) in [
+        ("33", &include_bytes!("../testdata/format_33.alz")[..]),
+        ("34", &include_bytes!("../testdata/format_34.alz")[..]),
+        ("35", &include_bytes!("../testdata/format_35.alz")[..]),
+    ] {
         let w = World::from_bytes(bytes).unwrap_or_else(|e| panic!("format {name}: {e:?}"));
         assert_eq!(w.agents[0].health, MAX_STAT, "format {name}");
     }
+}
+
+#[test]
+fn a_fester_can_reach_every_part_and_eyes_and_ears_can_be_lost() {
+    let mut seen = [false; 4];
+    for tick in 0..200 {
+        let mut b = BodyState::default();
+        b.fester(3, tick);
+        seen[b.parts.iter().position(|p| p.contains(&PartState::Injured)).unwrap()] = true;
+    }
+    assert_eq!(seen, [true; 4]);
+    for part in [BodyPart::Eye, BodyPart::Ear] {
+        let lost = (0..200)
+            .filter(|&tick| {
+                let mut b = BodyState::default();
+                b.parts[part as usize][1] = PartState::Injured;
+                b.settle(false, true, true, 3, tick) == Some(part)
+            })
+            .count();
+        assert!((35..90).contains(&lost), "{part:?} {lost}");
+    }
+}
+
+#[test]
+fn a_lost_eye_shortens_the_throw_and_the_aids_fit_eye_and_ear() {
+    let mut w = person();
+    assert_eq!(w.agents[0].range_percent(), 100);
+    w.agents[0].body.parts[BodyPart::Eye as usize][0] = PartState::Lost;
+    w.agents[0].body.parts[BodyPart::Ear as usize][1] = PartState::Lost;
+    assert_eq!(w.agents[0].range_percent(), 75);
+    assert_eq!(w.agents[0].side_lost(BodyPart::Ear), Some((1, false)));
+    for item in [ItemKind::Lens, ItemKind::EarTrumpet] {
+        w.agents[0].inventory.counts[item as usize] = 1;
+        eat(&mut w, item);
+        assert_eq!(w.agents[0].inventory.get(item), 0, "{item:?}");
+    }
+    assert_eq!(w.agents[0].range_percent(), 90);
+    assert_eq!(w.agents[0].side_lost(BodyPart::Eye), Some((0, true)));
+    assert_eq!(w.agents[0].side_lost(BodyPart::Ear), Some((1, true)));
 }

@@ -3444,3 +3444,12 @@ outputs = [{ item = "hook_hand", n = 1 }]
 ticks = 0
 discovery = "tanning"
 fine_bonus = 0
+
+[[recipe]]
+id = "ear_trumpet"
+name = "Kulak borusu"
+inputs = [{ item = "copper_ingot", n = 1 }]
+outputs = [{ item = "ear_trumpet", n = 1 }]
+ticks = 0
+discovery = "bronzework"
+fine_bonus = 0

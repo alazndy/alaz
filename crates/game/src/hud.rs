@@ -131,6 +131,7 @@ pub fn item_name(k: ItemKind) -> &'static str {
         ItemKind::Crutch => "Değnek",
         ItemKind::WoodenLeg => "Tahta bacak",
         ItemKind::HookHand => "Kanca el",
+        ItemKind::EarTrumpet => "Kulak borusu",
         ItemKind::Flint => "Çakmaktaşı",
         ItemKind::Seed => "Tohum",
         ItemKind::Grain => "Buğday",
@@ -373,6 +374,26 @@ pub fn step_text(step: &RouteStep, w: &World) -> String {
     }
 }
 
+/// What can be fitted, and on which lost part.
+const AIDS: [(ItemKind, BodyPart); 4] = [(ItemKind::WoodenLeg, BodyPart::Leg), (ItemKind::HookHand, BodyPart::Arm), (ItemKind::Lens, BodyPart::Eye), (ItemKind::EarTrumpet, BodyPart::Ear)];
+
+/// The side of a lost eye goes dark, less so with a lens.
+fn eye_shade(ctx: &egui::Context, me: &alaz_sim::world::Agent) {
+    let Some((side, fitted)) = me.side_lost(BodyPart::Eye) else { return };
+    let r = ctx.content_rect();
+    let (edge, inward) = if side == 0 { (r.left(), 0.3) } else { (r.right(), -0.3) };
+    let inner = edge + inward * r.width();
+    let dark = Color32::from_black_alpha(if fitted { 110 } else { 220 });
+    let mut mesh = egui::Mesh::default();
+    for (x, c) in [(edge, dark), (inner, Color32::TRANSPARENT)] {
+        mesh.colored_vertex(egui::pos2(x, r.top()), c);
+        mesh.colored_vertex(egui::pos2(x, r.bottom()), c);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 2, 3);
+    ctx.layer_painter(egui::LayerId::background()).add(egui::Shape::mesh(mesh));
+}
+
 pub fn death_text(cause: Cause) -> &'static str {
     match cause {
         Cause::Hunger => "Açlıktan öldün.",
@@ -418,12 +439,14 @@ pub fn event_hint(e: &Event, w: &World, me: AgentId) -> Option<String> {
             format!("{broke} {effect} İki dal ve iki lifle kırık tahtası yap, kırığa bağla: üç kat hızlı kaynar.{risk}")
         }
         Event::WoundInfected(a) if *a == me => {
-            let risk = if w.settings.difficulty == Difficulty::Realistic { " Şifalı ot, alkol ya da sabun kullanmazsan bir uzvunu kaybedebilirsin." } else { "" };
+            let risk = if w.settings.difficulty == Difficulty::Realistic { " Şifalı ot, alkol ya da sabun kullanmazsan bir uzvunu, gözünü ya da kulağını kaybedebilirsin." } else { "" };
             format!("Yaran iltihaplandı, ateşin çıktı. Şifalı ot çiğne, ateşin başında dinlen. Bir dahaki sefere yarayı sar.{risk}")
         }
         Event::LimbLost(a, part) if *a == me => match part {
             BodyPart::Leg => "Bacağını kaybettin. Değnek yürümeni kolaylaştırır; tahta bacakla yeniden koşarsın.".into(),
-            _ => "Kolunu kaybettin. Yarı yük taşır, yavaş toplarsın. Kanca el bir kısmını geri verir.".into(),
+            BodyPart::Arm => "Kolunu kaybettin. Yarı yük taşır, yavaş toplarsın. Kanca el bir kısmını geri verir.".into(),
+            BodyPart::Eye => "Bir gözünü kaybettin. O tarafı az görürsün, av menzilin kısaldı. Mercek takmak yardım eder.".into(),
+            BodyPart::Ear => "Bir kulağını kaybettin. O taraftan az duyarsın. Kulak borusu yardım eder.".into(),
         },
         Event::LimbLost(..) => return None,
         Event::CaveEntered(a) if *a == me => "Mağaradasın. Duvarı kazmak için kazmayla sağ tıkla. Çıkmak için ağza yürü ya da “Çıkışa git”e tıkla.".into(),
@@ -897,6 +920,7 @@ fn draw_status(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent, ui_c
     use crate::pxpanel as pp;
     let level = w.perception_level();
     let th = pp::Theme::era(level);
+    eye_shade(ctx, me);
     egui::Area::new(egui::Id::NULL.with("status")).anchor(Align2::LEFT_TOP, [12.0, 12.0]).show(ctx, |ui| {
         pp::frame(ui, &th, None, |ui| {
             ui.set_width(250.0);
@@ -908,7 +932,7 @@ fn draw_status(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent, ui_c
             let daytime = (360..1200).contains(&m);
             // the player's portrait, dressed as they are, beside the day and what the tribe has mastered
             ui.horizontal(|ui| {
-            crate::portrait::portrait(ui, &th, level, ui_ctx.evo, me.id.0, alaz_render::outfit_bits(&me.inventory)).on_hover_text("Sen");
+            crate::portrait::portrait(ui, &th, level, ui_ctx.evo, me.id.0, alaz_render::outfit_bits(&me.inventory), crate::portrait::Marks::of(me)).on_hover_text("Sen");
             ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 let (rows, col) = match sky {
@@ -1035,7 +1059,7 @@ fn draw_body(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent) {
             } else if depth == 1 {
                 chip(ui, "Sığ suda", Color32::from_rgb(22, 50, 84), Color32::from_rgb(150, 200, 250));
             }
-            if me.injury > 0 || me.sick > 0 || me.broken > 0 || !me.body.traits.active.is_empty() || me.limb(BodyPart::Arm).is_some() || me.limb(BodyPart::Leg).is_some() {
+            if me.injury > 0 || me.sick > 0 || me.broken > 0 || !me.body.traits.active.is_empty() || BodyPart::ALL.iter().any(|&p| me.limb(p).is_some()) {
                 ui.horizontal_wrapped(|ui| {
                     ui.set_max_width(180.0);
                     if me.injury > 0 {
@@ -1047,11 +1071,13 @@ fn draw_body(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent) {
                     if me.broken > 0 {
                         chip(ui, &format!("Kırık {} {} sn", if me.arm_broken() { "kol" } else { "bacak" }, me.broken / 60), Color32::from_rgb(84, 60, 24), Color32::from_rgb(240, 190, 110));
                     }
-                    for (part, name) in [(BodyPart::Arm, "kol"), (BodyPart::Leg, "bacak")] {
+                    for (part, name) in [(BodyPart::Arm, "kol"), (BodyPart::Leg, "bacak"), (BodyPart::Eye, "göz"), (BodyPart::Ear, "kulak")] {
                         if let Some(state) = me.limb(part) {
                             let text = match (part, state) {
                                 (BodyPart::Arm, PartState::Fitted) => "Kanca el".to_string(),
-                                (_, PartState::Fitted) => "Tahta bacak".to_string(),
+                                (BodyPart::Leg, PartState::Fitted) => "Tahta bacak".to_string(),
+                                (BodyPart::Eye, PartState::Fitted) => "Tek gözlük".to_string(),
+                                (BodyPart::Ear, PartState::Fitted) => "Kulak borusu".to_string(),
                                 _ => format!("Kayıp {name}"),
                             };
                             chip(ui, &text, Color32::from_rgb(84, 60, 24), Color32::from_rgb(240, 190, 110));
@@ -1367,8 +1393,7 @@ fn draw_action_bar(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent, 
                     }
                 // care: only when something is wrong and there is a cure in the bag
                 let care = (me.injury > 0 && (inv.get(ItemKind::Bandage) > 0 || inv.get(ItemKind::Alcohol) > 0)) || (me.sick > 0 && (inv.get(ItemKind::Alcohol) > 0 || inv.get(ItemKind::Soap) > 0)) || (me.broken > 0 && inv.get(ItemKind::Splint) > 0) || (me.sick > 0 && inv.get(ItemKind::Herb) > 0)
-                    || (me.limb(BodyPart::Leg) == Some(PartState::Lost) && inv.get(ItemKind::WoodenLeg) > 0)
-                    || (me.limb(BodyPart::Arm) == Some(PartState::Lost) && inv.get(ItemKind::HookHand) > 0);
+                    || AIDS.iter().any(|&(item, part)| me.limb(part) == Some(PartState::Lost) && inv.get(item) > 0);
                 if care {
                     ui.separator();
                 }
@@ -1381,7 +1406,7 @@ fn draw_action_bar(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent, 
                 if me.sick > 0 && inv.get(ItemKind::Soap) > 0 && btn(ui, Glyph::Plus, "Sabunla yıkan".into(), true) {
                     acts.push(UiAction::Cmd(CommandKind::Eat { item: ItemKind::Soap }));
                 }
-                for (item, part) in [(ItemKind::WoodenLeg, BodyPart::Leg), (ItemKind::HookHand, BodyPart::Arm)] {
+                for (item, part) in AIDS {
                     if me.limb(part) == Some(PartState::Lost) && inv.get(item) > 0 && btn(ui, Glyph::Plus, format!("{} tak", item_name(item)), true) {
                         acts.push(UiAction::Cmd(CommandKind::Eat { item }));
                     }

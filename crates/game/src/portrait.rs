@@ -31,7 +31,47 @@ fn mix(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
 }
 
 /// The colour of the cell at (x, y) of the picture (0..W-2B, 0..H-2B), or none outside the figure.
-fn figure(lk: &Look, ev: &Evo, o: u16, x: i32, y: i32) -> Option<Color32> {
+/// A lost eye or ear as (side, aided), to draw on the face.
+#[derive(Clone, Copy, Default, Hash)]
+pub struct Marks {
+    pub eye: Option<(usize, bool)>,
+    pub ear: Option<(usize, bool)>,
+}
+
+impl Marks {
+    pub fn of(a: &alaz_sim::world::Agent) -> Self {
+        use alaz_sim::body::BodyPart;
+        Marks { eye: a.side_lost(BodyPart::Eye), ear: a.side_lost(BodyPart::Ear) }
+    }
+}
+
+/// The patch, lens, ear wound or ear trumpet over the face at (fx, fy); `hx` is the middle of the head.
+fn mark(mk: Marks, fx: f32, fy: f32, hx: f32) -> Option<Color32> {
+    let out = |side: usize| if side == 0 { -1.0 } else { 1.0 };
+    if let Some((side, aided)) = mk.eye {
+        let (cx, cy) = (hx + out(side) * 2.3, 10.0);
+        if aided && ell(fx, fy, cx, cy, 1.9, 1.9) && !ell(fx, fy, cx, cy, 1.0, 1.0) {
+            return Some(Color32::from_rgb(214, 176, 80));
+        }
+        // the strap runs up and across the brow
+        let strap = (fy - (cy - 1.0 - (fx - cx) * -out(side) * 0.35)).abs() < 0.5 && (fx - hx).abs() < 5.0 && fy < cy;
+        if !aided && (ell(fx, fy, cx, cy, 1.6, 1.4) || strap) {
+            return Some(Color32::from_rgb(44, 30, 22));
+        }
+    }
+    if let Some((side, aided)) = mk.ear {
+        let cx = hx + out(side) * 5.0;
+        if aided && ell(fx, fy, cx + out(side), 10.5, 1.6, 1.6) {
+            return Some(Color32::from_rgb(196, 128, 80));
+        }
+        if !aided && ell(fx, fy, cx, 10.5, 0.9, 1.6) {
+            return Some(Color32::from_rgb(150, 58, 48));
+        }
+    }
+    None
+}
+
+fn figure(lk: &Look, ev: &Evo, o: u16, mk: Marks, x: i32, y: i32) -> Option<Color32> {
     use alaz_render::{OUT_APRON, OUT_CLOAK, OUT_FELT, OUT_HELM, OUT_HOOD, OUT_LEATHER, OUT_PLATE, OUT_TUNIC, OUT_WRAP};
     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
     let (m, br, shag) = (ev.muzzle, ev.brow, ev.shag);
@@ -45,6 +85,9 @@ fn figure(lk: &Look, ev: &Evo, o: u16, x: i32, y: i32) -> Option<Color32> {
     let lit = |x: f32, y: f32| 1.0 - 0.16 * ((x - 6.0) / 10.0).clamp(0.0, 1.0) - 0.08 * ((y - 6.0) / 18.0).clamp(0.0, 1.0);
     let shade = |c: [f32; 3]| Some(col(c, lit(fx, fy)));
     let (hx, hy) = (10.0, 9.5);
+    if let Some(c) = mark(mk, fx, fy, hx) {
+        return Some(c);
+    }
     // the mane's outline is ragged while it is thick; the skull sits a little lower and wider the nearer the ape
     let j = (noise(x, y) - 0.5) * (0.4 + 0.7 * m) * shag;
     let in_head = ell(fx, fy, hx, hy + 0.7 * m, 5.0 + 0.6 * m + j, 6.3 + 0.1 * m + j);
@@ -272,7 +315,7 @@ fn helm_covers(helm: bool, fy: f32) -> bool {
 }
 
 /// The colour of the cell (cx, cy) of the whole plate: frame, background, or the figure with an ink outline.
-fn cell(th: &Theme, lk: &Look, ev: &Evo, o: u16, cx: i32, cy: i32) -> Option<Color32> {
+fn cell(th: &Theme, lk: &Look, ev: &Evo, o: u16, mk: Marks, cx: i32, cy: i32) -> Option<Color32> {
     if cx < 0 || cy < 0 || cx >= W || cy >= H {
         return None;
     }
@@ -287,13 +330,13 @@ fn cell(th: &Theme, lk: &Look, ev: &Evo, o: u16, cx: i32, cy: i32) -> Option<Col
     let (x, y) = (cx - B, cy - B);
     let (iw, ih) = (W - 2 * B, H - 2 * B);
     let inside = |x: i32, y: i32| x >= 0 && y >= 0 && x < iw && y < ih;
-    if let Some(c) = inside(x, y).then(|| figure(lk, ev, o, x, y)).flatten() {
+    if let Some(c) = inside(x, y).then(|| figure(lk, ev, o, mk, x, y)).flatten() {
         return Some(c);
     }
     // an ink outline round the figure
     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let (nx, ny) = (x + dx, y + dy);
-        if inside(nx, ny) && figure(lk, ev, o, nx, ny).is_some() {
+        if inside(nx, ny) && figure(lk, ev, o, mk, nx, ny).is_some() {
             return Some(INK);
         }
     }
@@ -302,19 +345,20 @@ fn cell(th: &Theme, lk: &Look, ev: &Evo, o: u16, cx: i32, cy: i32) -> Option<Col
 
 /// Draw the portrait (as wide as `W` cells, as high as `H`); `level` picks the frame, `evo` the stage coordinate the
 /// face and shoulders are drawn at (0..=9, see `Evo`), `id` and `outfit` the person.
-pub fn portrait(ui: &mut Ui, th: &Theme, level: u8, evo: f32, id: u32, outfit: u16) -> egui::Response {
+pub fn portrait(ui: &mut Ui, th: &Theme, level: u8, evo: f32, id: u32, outfit: u16, mk: Marks) -> egui::Response {
     let px = Px::of(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(Vec2::new(px.n(W as f32), px.n(H as f32)), Sense::hover());
     let r = Rect::from_min_size(px.pos(r.min), r.size());
     // the stage is told in 1/32ths: a glide of a few seconds redraws it a few dozen times, no more
     let step = (evo.clamp(0.0, 9.0) * 32.0).round() as u64;
     let key = (id as u64) << 24 ^ (outfit as u64) << 8 ^ (level as u64) << 4 ^ th.light.r() as u64 ^ 0x5EED ^ step << 40;
+    let key = egui::util::hash((key, mk));
     let lk = look(id);
     let ev = Evo::at(step as f32 / 32.0);
     let (u, left, top) = (px.u, r.left(), r.top());
     pxui::cells_cached(ui.ctx(), egui::Id::unique("portrait"), key, ui.painter(), r, |p: Pos2| {
         let (cx, cy) = (((p.x - left) / u).floor() as i32, ((p.y - top) / u).floor() as i32);
-        cell(th, &lk, &ev, outfit, cx, cy)
+        cell(th, &lk, &ev, outfit, mk, cx, cy)
     });
     resp
 }
@@ -357,7 +401,7 @@ mod tests {
     fn plate(id: u32, outfit: u16, v: f32) -> Vec<Option<Color32>> {
         let th = Theme::era(3);
         let (lk, ev) = (look(id), Evo::at(v));
-        (0..H).flat_map(|cy| (0..W).map(|cx| (cx, cy)).collect::<Vec<_>>()).map(|(cx, cy)| cell(&th, &lk, &ev, outfit, cx, cy)).collect()
+        (0..H).flat_map(|cy| (0..W).map(|cx| (cx, cy)).collect::<Vec<_>>()).map(|(cx, cy)| cell(&th, &lk, &ev, outfit, Marks::default(), cx, cy)).collect()
     }
 
     /// How many cells changed visibly: drawn or not drawn, or a colour that moved by more than a shade.

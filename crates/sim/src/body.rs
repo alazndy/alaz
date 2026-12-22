@@ -35,6 +35,10 @@ pub enum BodyPart {
     Ear,
 }
 
+impl BodyPart {
+    pub const ALL: [BodyPart; 4] = [BodyPart::Arm, BodyPart::Leg, BodyPart::Eye, BodyPart::Ear];
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PartState {
     #[default]
@@ -88,10 +92,10 @@ impl BodyState {
         self.replace(PartState::Injured, PartState::Sound);
     }
 
-    /// A wound turns bad: a sound arm or leg is at stake until it is treated.
+    /// A wound turns bad: a sound part is at stake until it is treated.
     pub fn fester(&mut self, seed: u64, tick: u64) {
         let roll = hash2(seed ^ 0xFE57, 0, tick as i32);
-        let side = &mut self.parts[(roll & 1) as usize][(roll >> 1 & 1) as usize];
+        let side = &mut self.parts[(roll % 4) as usize][(roll >> 2 & 1) as usize];
         if *side == PartState::Sound {
             *side = PartState::Injured;
         }
@@ -110,7 +114,7 @@ impl BodyState {
     /// Settle what has run its course this tick. `risky` is Realistic. Returns a limb lost just now.
     pub(crate) fn settle(&mut self, knit: bool, fever_over: bool, risky: bool, seed: u64, tick: u64) -> Option<BodyPart> {
         let mut gone = None;
-        for part in [BodyPart::Arm, BodyPart::Leg] {
+        for part in BodyPart::ALL {
             for side in 0..2 {
                 let state = self.parts[part as usize][side];
                 let due = (knit && state == PartState::Broken) || (fever_over && state == PartState::Injured);
@@ -185,6 +189,21 @@ impl Agent {
     /// The state of a lost arm or leg (`Lost` or `Fitted`), if one is gone.
     pub fn limb(&self, part: BodyPart) -> Option<PartState> {
         self.body.parts[part as usize].into_iter().find(|s| matches!(s, PartState::Lost | PartState::Fitted))
+    }
+
+    /// Which side of a part is gone (0 left, 1 right) and whether an aid sits on it.
+    pub fn side_lost(&self, part: BodyPart) -> Option<(usize, bool)> {
+        let pair = self.body.parts[part as usize];
+        pair.iter().position(|s| matches!(s, PartState::Lost | PartState::Fitted)).map(|i| (i, pair[i] == PartState::Fitted))
+    }
+
+    /// Spear throw range, percent: one eye judges distance badly.
+    pub fn range_percent(&self) -> i64 {
+        match self.limb(BodyPart::Eye) {
+            Some(PartState::Fitted) => 90,
+            Some(_) => 75,
+            None => 100,
+        }
     }
 
     /// Walking speed, percent.

@@ -50,6 +50,7 @@ enum Msg {
     Mute(bool),
     Scene(Scene),
     Volumes(Volumes),
+    Ears((f32, f32)),
 }
 
 /// How loud each kind of sound is, each 0..1 (the slider's position; the gain is its square, which sounds even).
@@ -81,6 +82,13 @@ impl Volumes {
         self.ambience += (to.ambience - self.ambience) * k;
         self.music += (to.music - self.music) * k;
     }
+}
+
+/// Gains for a lost ear given as (side, aided): the lost side fades, and without an aid everything does a little.
+pub fn ear_gains(lost: Option<(usize, bool)>) -> (f32, f32) {
+    let Some((side, aided)) = lost else { return (1.0, 1.0) };
+    let (weak, other) = if aided { (0.7, 1.0) } else { (0.3, 0.8) };
+    if side == 0 { (weak, other) } else { (other, weak) }
 }
 
 /// One stereo frame of everything, at these volumes: ambience, effects (centred) and music, then the master.
@@ -350,6 +358,7 @@ fn mixer(rx: Receiver<Msg>, mut sink: Sink) {
     let mut amb = Ambience::new();
     let mut music = music::Music::new();
     let (mut vol, mut vol_goal) = (Volumes::default(), Volumes::default());
+    let mut ears = (1.0, 1.0);
     let mut buf = vec![0i16; CHUNK * 2];
     let mut next = Instant::now();
     loop {
@@ -372,6 +381,7 @@ fn mixer(rx: Receiver<Msg>, mut sink: Sink) {
                     music.set(sc);
                 }
                 Ok(Msg::Volumes(v)) => vol_goal = v.clamped(),
+                Ok(Msg::Ears(g)) => ears = g,
                 Ok(Msg::Mute(m)) => {
                     muted = m;
                     if m {
@@ -398,7 +408,7 @@ fn mixer(rx: Receiver<Msg>, mut sink: Sink) {
             vol.approach(vol_goal, 0.00075);
             let k = if muted { 0.0 } else { 1.0 };
             let (l, r) = mix(vol, amb_frame, sfx, music_frame);
-            let (l, r) = (l * k, r * k);
+            let (l, r) = (l * k * ears.0, r * k * ears.1);
             buf[f * 2] = ((l * 0.8).tanh() * 15000.0) as i16;
             buf[f * 2 + 1] = ((r * 0.8).tanh() * 15000.0) as i16;
         }
@@ -452,6 +462,11 @@ impl Audio {
     /// Set how loud each kind of sound is.
     pub fn set_volumes(&self, v: Volumes) {
         let _ = self.tx.send(Msg::Volumes(v.clamped()));
+    }
+
+    /// Left and right gain of the listener's own ears.
+    pub fn set_ears(&self, gains: (f32, f32)) {
+        let _ = self.tx.send(Msg::Ears(gains));
     }
 
     pub fn toggle_mute(&mut self) {
@@ -846,6 +861,13 @@ mod tests {
     fn volumes_are_held_to_the_slider_range() {
         let v = Volumes { master: 3.0, effects: -1.0, ambience: f32::NAN, music: 0.4 }.clamped();
         assert_eq!(v, Volumes { master: 1.0, effects: 0.0, ambience: 1.0, music: 0.4 });
+    }
+
+    #[test]
+    fn a_lost_ear_is_quieter_on_its_side_and_the_trumpet_helps() {
+        assert_eq!(ear_gains(None), (1.0, 1.0));
+        assert_eq!(ear_gains(Some((0, false))), (0.3, 0.8));
+        assert_eq!(ear_gains(Some((1, true))), (1.0, 0.7));
     }
 
     #[test]

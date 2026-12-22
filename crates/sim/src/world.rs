@@ -2143,9 +2143,14 @@ impl World {
                     self.agents[idx].task = Task::Drink { tx: *tx, ty: *ty };
                 }
             }
-            CommandKind::Eat { item } if matches!(item, ItemKind::WoodenLeg | ItemKind::HookHand) => {
+            CommandKind::Eat { item } if matches!(item, ItemKind::WoodenLeg | ItemKind::HookHand | ItemKind::Lens | ItemKind::EarTrumpet) => {
                 let a = &mut self.agents[idx];
-                let part = if *item == ItemKind::WoodenLeg { BodyPart::Leg } else { BodyPart::Arm };
+                let part = match item {
+                    ItemKind::WoodenLeg => BodyPart::Leg,
+                    ItemKind::HookHand => BodyPart::Arm,
+                    ItemKind::Lens => BodyPart::Eye,
+                    _ => BodyPart::Ear,
+                };
                 if human && a.inventory.get(*item) > 0 && a.fit(part) {
                     a.inventory.counts[*item as usize] -= 1;
                 }
@@ -3297,7 +3302,8 @@ impl World {
                 self.events.push(Event::Rejected(aid, Reject::Escaped));
                 continue;
             }
-            if dist2(a.x, a.y, wx, wy) > SPEAR_RANGE_MM * SPEAR_RANGE_MM {
+            let range = SPEAR_RANGE_MM * a.range_percent() / 100;
+            if dist2(a.x, a.y, wx, wy) > range * range {
                 if matches!(advance(a, &mut Nav { map: &self.map, obstacles: &self.obstacles, budget: PATHS_PER_TICK, ground }, wx, wy), Step::Blocked) {
                     a.task = Task::Idle;
                 } else {

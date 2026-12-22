@@ -2311,6 +2311,7 @@ impl App {
             self.scene_t = 0.15;
             if let (Some(a), Some(g), Some((ax, ay))) = (&self.audio, self.gfx.as_ref(), self.me_agent().map(|a| (a.x, a.y))) {
                 a.set_scene(self.ambience_at(ax, ay, g.renderer.weather_now()));
+                a.set_ears(audio::ear_gains(self.me_agent().and_then(|m| m.side_lost(alaz_sim::body::BodyPart::Ear))));
             }
         }
 
