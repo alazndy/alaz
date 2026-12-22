@@ -52,6 +52,8 @@ use winit::window::{Window, WindowId};
 const STEP: f32 = 1.0 / TICKS_PER_SECOND as f32;
 /// Autosave every 7200 ticks (2 real minutes). `ALAZ_AUTOSAVE_TICKS` overrides it for testing.
 const AUTOSAVE_TICKS: u64 = 7200;
+/// The most one frame may spend on ticks while the night runs fast.
+const NIGHT_FRAME: std::time::Duration = std::time::Duration::from_millis(25);
 
 struct Args {
     new_game: bool,
@@ -1203,11 +1205,23 @@ impl App {
 
     /// How many sim ticks run per real tick. Creative worlds choose it in the UI; for tests `ALAZ_TIME_SCALE` works in
     /// any solo world.
+    /// Does everyone playing sleep, so that this machine (which owns the clock) may run the night fast? A client
+    /// follows the host's turns and never decides.
+    fn night_runs(&self) -> bool {
+        match &self.net {
+            Net::Solo => self.world.all_asleep([self.me]),
+            Net::Host(host) => self.world.all_asleep(host.player_agents().chain([self.me])),
+            _ => false,
+        }
+    }
+
     fn sim_scale(&self) -> u32 {
         let solo = matches!(self.net, Net::Solo);
         let free = self.world.settings.difficulty == alaz_sim::world::Difficulty::Creative || std::env::var_os("ALAZ_TIME_SCALE").is_some();
         if self.paused {
             0
+        } else if self.night_runs() {
+            alaz_sim::sleep::NIGHT_SPEED
         } else if solo && free {
             self.time_scale.max(1)
         } else {
@@ -2029,8 +2043,13 @@ impl App {
                 }
                 self.hints.push(("Dünya sunucuyla yeniden eşitlendi.".into(), hud::HINT_SECONDS));
             }
-            let budget = if client.backlog() > 30 { 60 } else { 6 };
+            // through a night slept by all, turns arrive many times faster
+            let asleep = self.world.all_asleep([self.me]);
+            let budget = if asleep { 10 * alaz_sim::sleep::NIGHT_SPEED } else if client.backlog() > 30 { 60 } else { 6 };
             for _ in 0..budget {
+                if asleep && sim_t0.elapsed() > NIGHT_FRAME {
+                    break;
+                }
                 let Some(turn) = client.next_turn() else { break };
                 if !apply_turn(&mut self.world, &turn) {
                     client.request_resync();
@@ -2048,9 +2067,15 @@ impl App {
             self.pending.clear();
         } else {
             let scale = self.sim_scale();
+            let night = self.night_runs();
             self.accum += dt * scale as f32;
             let mut steps = 0;
             while self.accum >= STEP && steps < 5 * scale {
+                // someone woke, or this machine is slow: the rest of the hurry is dropped, no tick is
+                if night && (!self.night_runs() || sim_t0.elapsed() > NIGHT_FRAME) {
+                    self.accum = 0.0;
+                    break;
+                }
                 let mut local = std::mem::take(&mut self.pending);
                 // a debug script plays as this player, one tick at a time
                 if let Some(sc) = self.script.as_mut() {
@@ -2164,7 +2189,7 @@ impl App {
             }
         }
         let in_danger = self.me_agent().is_some_and(|a| a.hunger < 2000 || a.thirst < 2000 || a.health < 3000 || a.warmth < 2000);
-        if self.world.tick.saturating_sub(self.last_save_tick) >= self.autosave_ticks && !in_danger {
+        if self.world.tick.saturating_sub(self.last_save_tick) >= self.autosave_ticks && !in_danger && !self.world.all_asleep([me]) {
             self.save_game(false);
         }
         if let Some(a) = self.me_agent() {

@@ -20,7 +20,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 use stream::Stream;
 
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 pub const DEFAULT_PORT: u16 = 7777;
 pub const DEFAULT_RELAY: &str = "relay.alazlab.com:443";
 pub const HASH_EVERY: u64 = 120;
@@ -236,6 +236,11 @@ impl Host {
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.listener.local_addr()
+    }
+
+    /// The agents of the connected players, without the host's own.
+    pub fn player_agents(&self) -> impl Iterator<Item = AgentId> + '_ {
+        self.peers.iter().map(|p| p.agent)
     }
 
     /// Players including the host.
@@ -583,6 +588,37 @@ mod tests {
         assert_eq!(cw.hash(), hw.hash());
         assert!(hw.agents[me.0 as usize].x != hw.spawn_mm.0 - 1_500, "the client's agent moved");
         let _ = ItemKind::Wood;
+    }
+
+    /// Host and client sleep a whole night: the same ticks, so no desync, and one early riser stops the hurry.
+    #[test]
+    fn a_night_slept_by_two_players_stays_in_sync() {
+        let (mut host, mut hw, mut client, mut cw) = setup();
+        settle(&mut host, &mut hw, &mut client, &mut cw);
+        let (me, hosts) = (client.agent, hw.agents[0].id);
+        let (x, y) = hw.spawn_mm;
+        for w in [&mut hw, &mut cw] {
+            w.tick = alaz_sim::time::TICKS_PER_DAY + alaz_sim::time::tick_of_minute(5 * 60);
+            w.buildings.push(alaz_sim::buildings::Building::new(alaz_sim::buildings::BuildingKind::Shelter, x, y + 2_000));
+            for a in &mut w.agents {
+                (a.x, a.y) = (x, y);
+                a.sleep.awake = 40_000;
+            }
+        }
+        let everyone = |host: &Host, w: &World| w.all_asleep(host.player_agents().chain([hosts]));
+        let sleep = |agent, on| Command { agent, kind: CommandKind::Sleep { on } };
+        client.send(vec![sleep(me, true)]);
+        run(&mut host, &mut hw, &mut client, &mut cw, 300, |_, host, hw, _, _| assert!(!everyone(host, hw), "the host is still up"));
+        assert!(hw.agents[me.0 as usize].is_asleep());
+        host.queued.push(sleep(hosts, true));
+        run(&mut host, &mut hw, &mut client, &mut cw, 5, |_, _, _, _, _| {});
+        assert!(everyone(&host, &hw));
+        // to the morning and past it: an hour is 3,600 ticks
+        let mut resyncs = 0;
+        run(&mut host, &mut hw, &mut client, &mut cw, 3_600, |_, _, _, client, _| resyncs += u32::from(client.awaiting_resync));
+        settle(&mut host, &mut hw, &mut client, &mut cw);
+        assert!(!everyone(&host, &hw) && !hw.agents[0].is_asleep(), "the morning wakes everyone");
+        assert_eq!((resyncs, hw.hash()), (0, cw.hash()));
     }
 
     #[test]

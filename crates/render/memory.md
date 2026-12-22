@@ -11,3 +11,4 @@
 
 ## Change log
 [2026-12-21] [Claude]: created folder memory (trial). Facts copied from the root `memory.md`; imports checked in Cargo.toml.
+[2026-12-22] [Claude]: A sleeper lies on the back (`lie_down` in `mesh/bodies.rs`, `BodyJob::asleep`). Not seen in a picture yet; `lineup` mode `sleep` shows it.

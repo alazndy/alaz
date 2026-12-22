@@ -582,7 +582,15 @@ pub fn event_hint(e: &Event, w: &World, me: AgentId) -> Option<String> {
         Event::Milestone(m) => format!("Hedef tamamlandı: {}", milestone_name(*m)),
         Event::Camped(a) if *a == me => "Ateşin başında oturdun: üşümen ve yorgunluğun geçti. Yarın için bir hedef seçebilirsin.".into(),
         Event::GoalDone(g) => format!("Günün hedefi tamam: {}", crate::journal_ui::goal_text(*g)),
-        Event::Built { .. } | Event::Gathered { .. } | Event::Camped(_) => return None,
+        Event::Woke(a, why) if *a == me => {
+            use alaz_sim::sleep::WakeCause;
+            match why {
+                WakeCause::Morning => "Sabah oldu, uyandın.".into(),
+                WakeCause::Hurt => "Canın yandı, uyandın!".into(),
+                WakeCause::NoBed => "Ateş söndü, uyandın. Odun at ya da barınağa gir.".into(),
+            }
+        }
+        Event::Built { .. } | Event::Gathered { .. } | Event::Camped(_) | Event::Woke(..) => return None,
         Event::TraitGained(a, kind) if *a == me => {
             let (name, effect) = trait_text(*kind);
             format!("Bu ölümden bir iz kaldı: {name} ({effect}).")
@@ -617,6 +625,8 @@ pub fn event_hint(e: &Event, w: &World, me: AgentId) -> Option<String> {
             }
             Reject::NoCampfire => "Oturmak için yanan bir ateşin yakınında ol.".into(),
             Reject::TooBright => "Kamp akşam kurulur: gün ışığı çekilince ateşin başına otur.".into(),
+            Reject::NotNight => "Uyku gece içindir: 20:00 ile 06:00 arasında uyuyabilirsin.".into(),
+            Reject::NoBed => "Açıkta uyunmaz. Bir barınağın içine gir ya da yanan bir ateşin yanına yat.".into(),
             Reject::NoFish => "Burada balık yok. Sudaki koyu gölgeleri ara, sürünün yanına sağ tıkla.".into(),
             Reject::NoDeposit => "Maden kuyusu yalnız gizli bir yatağın üstüne kurulur. Arama kazmasıyla yeri bul.".into(),
             Reject::Unbalanced => "Tasarım masası kabul etmedi: tarif aldığından değerli bir şey veremez, ve yalnız tanıdığın şeylerle yazılır.".into(),
@@ -1046,6 +1056,41 @@ fn vital(ui: &mut egui::Ui, w: &World, g: crate::ui_art::Glyph, name: &str, v: i
     crate::ui_art::vital_icons(ui, g, v as f32 / MAX_STAT as f32, col, 2.0).on_hover_text(tip);
 }
 
+/// What too little sleep does to this person, if anything.
+fn tired_text(me: &alaz_sim::world::Agent) -> Option<&'static str> {
+    match me.sleep.tired() {
+        0 => None,
+        1 => Some("Uykusuz: iş %15 yavaş, soluk geç dolar"),
+        _ => Some("Çok uykusuz: iş %30 yavaş, can sınırı %10 düşük"),
+    }
+}
+
+/// Asleep: the picture dims, and a panel shows the running clock and the way out.
+fn draw_sleep(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent, coop: bool, acts: &mut Vec<UiAction>) {
+    if !me.is_asleep() {
+        return;
+    }
+    ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.content_rect(), 0.0, Color32::from_black_alpha(120));
+    egui::Area::new(egui::Id::NULL.with("sleep")).anchor(Align2::CENTER_CENTER, [0.0, 90.0]).show(ctx, |ui| {
+        panel(ui, 8.0, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(260.0);
+                let m = minute_of_day(w.tick);
+                ui.label(RichText::new("Uyuyorsun").strong());
+                ui.label(RichText::new(format!("{:02}:{:02}", m / 60, m % 60)).size(28.0).strong());
+                let place = if w.bed(me) == Some(alaz_sim::sleep::Bed::Shelter) { "Barınakta: tam dinlenme" } else { "Ateş yanında: yarım dinlenme" };
+                ui.label(RichText::new(place).small());
+                if coop {
+                    ui.label(RichText::new("Herkes uyuyunca gece hızlanır.").small());
+                }
+                if ui.button("Uyan").clicked() {
+                    acts.push(UiAction::Cmd(CommandKind::Sleep { on: false }));
+                }
+            });
+        });
+    });
+}
+
 /// Bottom left: the body. Health and breath, and what is wrong with it.
 fn draw_body(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent) {
     use crate::ui_art::{chip, Glyph};
@@ -1055,7 +1100,7 @@ fn draw_body(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent) {
             let cap = me.health_cap(&w.settings);
             vital(ui, w, Glyph::Heart, crate::lang::stat_word(w, "Sağlık"), me.health, Color32::from_rgb(214, 70, 70), 180.0);
             vital(ui, w, Glyph::Breath, "Soluk", me.stamina, Color32::from_rgb(120, 200, 130), 180.0);
-            if cap < MAX_STAT && w.perception_level() >= 2 {
+            if me.nutrition.iter().any(|&n| n < 300) && cap < MAX_STAT && w.perception_level() >= 2 {
                 ui.label(RichText::new(format!("Beslenme eksik: en çok %{} can", cap * 100 / MAX_STAT)).small().color(Color32::from_rgb(230, 160, 90)));
             }
             let depth = alaz_sim::map::water_depth(&w.map, me.x.div_euclid(1000) as i32, me.y.div_euclid(1000) as i32);
@@ -1067,6 +1112,9 @@ fn draw_body(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent) {
                 }
             } else if depth == 1 {
                 chip(ui, "Sığ suda", Color32::from_rgb(22, 50, 84), Color32::from_rgb(150, 200, 250));
+            }
+            if let Some(text) = tired_text(me) {
+                chip(ui, text, Color32::from_rgb(40, 42, 70), Color32::from_rgb(180, 186, 240));
             }
             if me.injury > 0 || me.sick > 0 || me.broken > 0 || !me.body.traits.active.is_empty() || BodyPart::ALL.iter().any(|&p| me.limb(p).is_some()) {
                 ui.horizontal_wrapped(|ui| {
@@ -1431,6 +1479,12 @@ fn draw_action_bar(ctx: &egui::Context, w: &World, me: &alaz_sim::world::Agent, 
                     ui.separator();
                     if btn(ui, Glyph::Flame, "Ateş başına otur".into(), true) {
                         acts.push(UiAction::Cmd(CommandKind::Camp));
+                    }
+                }
+                if !me.is_asleep() && w.can_sleep(me.id).is_ok() {
+                    ui.separator();
+                    if btn(ui, Glyph::House, "Uyu".into(), true) {
+                        acts.push(UiAction::Cmd(CommandKind::Sleep { on: true }));
                     }
                 }
                 // tools: what a carried tool lets you do
@@ -1810,6 +1864,7 @@ pub fn draw(ctx: &egui::Context, w: &World, ui_ctx: &UiCtx, knap: &mut KnapState
 
     if w.craft_view(ui_ctx.me).is_none() {
         crate::journal_ui::draw_camp(ctx, w, me, &mut knap.journal, acts);
+        draw_sleep(ctx, w, me, !ui_ctx.net_status.is_empty(), acts);
     }
 
     if let Some(n) = ui_ctx.anchor {
@@ -3165,6 +3220,30 @@ mod ui_tests {
             }
         }
         h.run();
+    }
+
+    /// The button lies the person down, the panel shows the clock, and its button gets them up.
+    #[test]
+    fn sleep_button_and_panel() {
+        let mut w = World::new(3);
+        w.spawn_agent(w.spawn_mm.0, w.spawn_mm.1);
+        w.wild.clear();
+        w.buildings.push(alaz_sim::buildings::Building::new(BuildingKind::Shelter, w.spawn_mm.0 + 2_000, w.spawn_mm.1));
+        w.tick = alaz_sim::time::TICKS_PER_DAY + alaz_sim::time::tick_of_minute(22 * 60);
+        w.agents[0].sleep.awake = alaz_sim::sleep::AWAKE_MAX;
+        assert!(tired_text(&w.agents[0]).is_some());
+        let state = State { w, knap: KnapState::default(), acts: Vec::new(), tab: None, binds: Keybinds::default() };
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1280.0, 800.0)).build_ui_state(|ui, s: &mut State| app(ui.ctx(), s), state);
+        h.run();
+        assert!(h.query_by_label("Uyuyorsun").is_none());
+        h.get_by_label("Uyu").click();
+        pump(&mut h);
+        assert!(h.state().w.agents[0].is_asleep());
+        h.get_by_label("Uyuyorsun");
+        assert!(h.query_by_label("Uyu").is_none());
+        h.get_by_label("Uyan").click();
+        pump(&mut h);
+        assert!(!h.state().w.agents[0].is_asleep());
     }
 
     struct Mapped {

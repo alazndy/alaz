@@ -3,6 +3,7 @@
 
 pub mod agents;
 pub mod body;
+pub mod sleep;
 pub mod buildings;
 pub mod camp;
 pub mod cave_terrain;
@@ -31,6 +32,8 @@ mod tests;
 mod surface_tests;
 #[cfg(test)]
 mod body_tests;
+#[cfg(test)]
+mod sleep_tests;
 
 pub use agents::{AgentKind, RouteStep};
 pub use caves::CaveView;

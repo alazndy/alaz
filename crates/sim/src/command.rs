@@ -111,6 +111,8 @@ pub enum CommandKind {
     MoveToFloor { position: crate::cave_terrain::WorldPoint },
     /// Take what was loaded into a station back out of its input, as far as the pack has room.
     Unload { building: u32, item: ItemKind },
+    /// Lie down to sleep (at night, in a shelter or by a fire), or get up.
+    Sleep { on: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

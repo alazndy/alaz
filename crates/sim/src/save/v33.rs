@@ -224,6 +224,7 @@ impl SavedAgent {
             wear: Vec::new(),
             nutrition: [600; 3],
             seated: None,
+            sleep: Default::default(),
             body: Default::default(),
             passage: a.passage.map(|c| CavePassage {
                 light: c.light,

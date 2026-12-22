@@ -89,8 +89,8 @@ fn a_save_keeps_the_body_and_a_format_33_save_still_loads() {
     let mut w = person();
     w.step(&[]);
     let old = crate::save::format_33_for_tests(&w);
-    let loaded = World::from_bytes(&old).unwrap();
-    assert_eq!(loaded.hash(), w.hash());
+    let mut loaded = World::from_bytes(&old).unwrap();
+    crate::save::assert_same_but_rested(&mut loaded, &w);
     assert_eq!(loaded.agents[0].body, BodyState::default());
 
     w.agents[0].fracture(BodyPart::Arm, 1);
@@ -331,6 +331,7 @@ fn saves_from_older_builds_still_load() {
         ("33", &include_bytes!("../testdata/format_33.alz")[..]),
         ("34", &include_bytes!("../testdata/format_34.alz")[..]),
         ("35", &include_bytes!("../testdata/format_35.alz")[..]),
+        ("36", &include_bytes!("../testdata/format_36.alz")[..]),
     ] {
         let w = World::from_bytes(bytes).unwrap_or_else(|e| panic!("format {name}: {e:?}"));
         assert_eq!(w.agents[0].health, MAX_STAT, "format {name}");

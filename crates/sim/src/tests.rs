@@ -7243,14 +7243,13 @@ fn the_journal_survives_a_save_and_an_older_save_loads_without_one() {
     assert!(!b.agents[0].is_seated(), "sitting is not saved");
     // a format-28 save (the same layout without the journal at the end) loads, with an empty journal that starts afresh
     let old = crate::save::format_28_for_tests(&w);
-    let c = World::from_bytes(&old).expect("format 28 loads");
+    let mut c = World::from_bytes(&old).expect("format 28 loads");
     assert!(c.journal.days.is_empty() && !c.journal.started);
-    assert_eq!(c.hash(), w.hash());
-    let mut c = c;
+    crate::save::assert_same_but_rested(&mut c, &w);
     c.step(&[]);
     assert!(c.journal.started, "the journal takes its bearings from the loaded world");
     assert!(c.journal.find(Discovery::SharpStone).is_some_and(|f| f.day == crate::journal::UNKNOWN_DAY), "what was known before is marked as such");
-    assert_eq!(crate::save::FORMAT_VERSION, 36);
+    assert_eq!(crate::save::FORMAT_VERSION, 37);
 }
 
 #[test]
@@ -7595,5 +7594,46 @@ fn a_chasing_wolf_stays_findable_across_chunk_borders() {
         w.step(&[]);
         let (x, y) = (w.wild[0].x, w.wild[0].y);
         assert!(!w.wild_in(x, y, x, y).is_empty(), "lost at step {i}, {} m east", (x - sx) / 1000);
+    }
+}
+
+/// Not a test of behaviour: how fast the night can run. `--release -- --ignored night_speed --nocapture`.
+/// The night from 20:00 to 06:00 is 36,000 ticks (the eight hours in the design are 28,800).
+#[test]
+#[ignore]
+fn night_speed() {
+    for (size, camps) in [(256, 1), (1024, 1), (4096, 1), (256, 40), (4096, 40)] {
+        let mut w = World::with_size(crate::map::tag_seed_new_world(7, size), size, size);
+        let (sx, sy) = w.spawn_mm;
+        for k in 0..4 {
+            w.spawn_agent(sx + k * 700, sy);
+        }
+        w.learn_everything();
+        // a settlement: fires, shelters, kilns, stores and fields on a loose grid, and a few workers
+        use BuildingKind as B;
+        for k in 0..camps {
+            let (x, y) = (sx + (k % 8) * 5_000 - 17_500, sy + (k / 8) * 5_000 - 12_500);
+            let kind = [B::Campfire, B::Shelter, B::CharcoalKiln, B::Depot, B::Field][k as usize % 5];
+            w.buildings.push(crate::buildings::Building { fuel: if kind.burns() { FIRE_FUEL_MAX } else { 0 }, ..crate::buildings::Building::new(kind, x, y) });
+        }
+        for k in 0..camps / 4 {
+            w.spawn_worker(AgentKind::Dog, sx + k * 900, sy + 3_000);
+        }
+        w.tick = crate::time::TICKS_PER_DAY + crate::time::tick_of_minute(20 * 60);
+        for _ in 0..120 {
+            w.step(&[]);
+        }
+        let n = 6_000;
+        let mut worst = std::time::Duration::ZERO;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            let one = std::time::Instant::now();
+            w.step(&[]);
+            worst = worst.max(one.elapsed());
+        }
+        let rate = n as f64 / t.elapsed().as_secs_f64();
+        let h = std::time::Instant::now();
+        std::hint::black_box(w.hash());
+        eprintln!("size {size:>5} buildings {:>3} animals {:>6}: {rate:>8.0} ticks/s, worst tick {worst:?}, hash {:?}, 36000 ticks in {:.1} s", w.buildings.len(), w.wild.len(), h.elapsed(), 36_000.0 / rate);
     }
 }

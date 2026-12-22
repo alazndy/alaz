@@ -15,9 +15,12 @@ const MAGIC: &[u8; 4] = b"ALAZ";
 /// File version for worlds with the original walkable caves.
 const LEGACY_CAVE_VERSION: u32 = 30;
 /// Unified world coordinates and coordinate-based cave edits.
-/// Formats 34 to 36 are the format-33 payload followed by one `BodyState` per agent. 35 has more item kinds: the
-/// state hash covers every item slot, so every new `ItemKind` needs a new format number.
-pub const FORMAT_VERSION: u32 = 36;
+/// Formats 34 to 37 are the format-33 payload followed by one `BodyState` per agent, and from 37 one `SleepState` per
+/// agent after those. 35 has more item kinds: the state hash covers every item slot, so every new `ItemKind` needs a
+/// new format number.
+pub const FORMAT_VERSION: u32 = 37;
+/// Before sleep.
+const PRE_SLEEP_VERSION: u32 = 36;
 /// Before the aids for lost limbs.
 const BODY_VERSION: u32 = 34;
 /// Before the ear trumpet.
@@ -92,7 +95,7 @@ fn decode(version: u32, payload: &[u8]) -> Result<SaveData, SaveError> {
 }
 
 fn readable(version: u32) -> bool {
-    matches!(version, FORMAT_VERSION | LIMB_AID_VERSION | BODY_VERSION | v33::VERSION | NATURAL_CAVE_VERSION | PRE_RUBBLE_VERSION | LEGACY_CAVE_VERSION | PRE_CAVE_VERSION | PRE_JOURNAL_VERSION | PRE_GRID_VERSION | PRE_INDUSTRY_VERSION | PRE_BURN_VERSION | PRE_FACING_VERSION | PRE_CHUNK_VERSION | PRE_NUTRITION_VERSION | PRE_WEAR_VERSION | PRE_EXT_VERSION | PRE_LOG_VERSION | PRE_PHYSICS_VERSION | LEGACY_VERSION)
+    matches!(version, FORMAT_VERSION | PRE_SLEEP_VERSION | LIMB_AID_VERSION | BODY_VERSION | v33::VERSION | NATURAL_CAVE_VERSION | PRE_RUBBLE_VERSION | LEGACY_CAVE_VERSION | PRE_CAVE_VERSION | PRE_JOURNAL_VERSION | PRE_GRID_VERSION | PRE_INDUSTRY_VERSION | PRE_BURN_VERSION | PRE_FACING_VERSION | PRE_CHUNK_VERSION | PRE_NUTRITION_VERSION | PRE_WEAR_VERSION | PRE_EXT_VERSION | PRE_LOG_VERSION | PRE_PHYSICS_VERSION | LEGACY_VERSION)
 }
 const HEADER_LEN: usize = 4 + 4 + 8;
 
@@ -489,14 +492,23 @@ mod v33;
 
 fn decode_with_caves(version: u32, payload: &[u8]) -> Result<(SaveData, NaturalCaveEdits), SaveError> {
     match version {
-        FORMAT_VERSION | LIMB_AID_VERSION | BODY_VERSION => {
+        FORMAT_VERSION | PRE_SLEEP_VERSION | LIMB_AID_VERSION | BODY_VERSION => {
             let (mut data, edits, rest) = v33::decode(payload)?;
-            let bodies: Vec<crate::body::BodyState> = postcard::from_bytes(rest).map_err(|_| SaveError::Decode)?;
+            let (bodies, rest): (Vec<crate::body::BodyState>, _) = postcard::take_from_bytes(rest).map_err(|_| SaveError::Decode)?;
             if bodies.len() != data.core.agents.len() {
                 return Err(SaveError::WorldMismatch);
             }
             for (a, body) in data.core.agents.iter_mut().zip(bodies) {
                 a.body = body;
+            }
+            if version == FORMAT_VERSION {
+                let sleeps: Vec<crate::sleep::SleepState> = postcard::from_bytes(rest).map_err(|_| SaveError::Decode)?;
+                if sleeps.len() != data.core.agents.len() {
+                    return Err(SaveError::WorldMismatch);
+                }
+                for (a, sleep) in data.core.agents.iter_mut().zip(sleeps) {
+                    a.sleep = sleep;
+                }
             }
             Ok((data, edits))
         }
@@ -604,6 +616,8 @@ impl World {
         let mut payload = v33::encode(data, self).expect("serialize save");
         let bodies: Vec<_> = self.agents.iter().map(|a| &a.body).collect();
         payload.extend(postcard::to_allocvec(&bodies).expect("serialize bodies"));
+        let sleeps: Vec<_> = self.agents.iter().map(|a| &a.sleep).collect();
+        payload.extend(postcard::to_allocvec(&sleeps).expect("serialize sleep"));
         let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
@@ -796,6 +810,19 @@ pub(crate) fn format_33_for_tests(world: &World) -> Vec<u8> {
     out
 }
 
+/// Formats before 37 know nothing of sleep: the loaded world has everyone rested, and is otherwise the same.
+#[cfg(test)]
+pub(crate) fn assert_same_but_rested(loaded: &mut World, w: &World) {
+    assert!(loaded.agents.iter().all(|a| a.sleep == Default::default()));
+    for (a, b) in loaded.agents.iter_mut().zip(&w.agents) {
+        a.sleep = b.sleep.clone();
+    }
+    assert_eq!(loaded.hash(), w.hash());
+    for a in &mut loaded.agents {
+        a.sleep = Default::default();
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn format_28_for_tests(world: &World) -> Vec<u8> {
     let bytes = world.to_bytes();
@@ -962,8 +989,8 @@ mod tests {
         let d = payload_of(&w.to_bytes());
         let e = &d.ext;
         let old = postcard::to_allocvec(&(&d.core, &d.air, &d.bodies, (&e.settings, &e.recipe_ids, &e.custom_rules, &e.buildings, &e.generations, &e.wear, &e.nutrition, &e.chunks, &e.facing))).unwrap();
-        let b = World::from_bytes(&framed(PRE_BURN_VERSION, &old)).expect("format 25 loads");
-        assert_eq!(b.hash(), w.hash());
+        let mut b = World::from_bytes(&framed(PRE_BURN_VERSION, &old)).expect("format 25 loads");
+        assert_same_but_rested(&mut b, &w);
         assert!(b.burn.is_empty());
         let mut w = played_world();
         w.burn.insert((5, 7), crate::surface::Burn { fire: true, born: 10, until: 500 });
@@ -980,8 +1007,8 @@ mod tests {
         let d = payload_of(&w.to_bytes());
         let e = &d.ext;
         let old = postcard::to_allocvec(&(&d.core, &d.air, &d.bodies, (&e.settings, &e.recipe_ids, &e.custom_rules, &e.buildings, &e.generations, &e.wear, &e.nutrition, &e.chunks, &e.facing, &e.burn))).unwrap();
-        let b = World::from_bytes(&framed(PRE_INDUSTRY_VERSION, &old)).expect("format 26 loads");
-        assert_eq!(b.hash(), w.hash());
+        let mut b = World::from_bytes(&framed(PRE_INDUSTRY_VERSION, &old)).expect("format 26 loads");
+        assert_same_but_rested(&mut b, &w);
         let mut w = played_world();
         let late = ItemKind::ALL[128];
         assert!(!w.has_seen(late));
@@ -1013,8 +1040,8 @@ mod tests {
         let d = payload_of(&w.to_bytes());
         let e = &d.ext;
         let old = postcard::to_allocvec(&(&d.core, &d.air, &d.bodies, (&e.settings, &e.recipe_ids, &e.custom_rules, &e.buildings, &e.generations, &e.wear, &e.nutrition, &e.chunks))).unwrap();
-        let b = World::from_bytes(&framed(PRE_FACING_VERSION, &old)).expect("format 24 loads");
-        assert_eq!(b.hash(), w.hash());
+        let mut b = World::from_bytes(&framed(PRE_FACING_VERSION, &old)).expect("format 24 loads");
+        assert_same_but_rested(&mut b, &w);
     }
 
     /// A format-23 save (no chunk list) loads as it was.
@@ -1024,8 +1051,8 @@ mod tests {
         let d = payload_of(&w.to_bytes());
         let e = &d.ext;
         let old = postcard::to_allocvec(&(&d.core, &d.air, &d.bodies, (&e.settings, &e.recipe_ids, &e.custom_rules, &e.buildings, &e.generations, &e.wear, &e.nutrition))).unwrap();
-        let b = World::from_bytes(&framed(PRE_CHUNK_VERSION, &old)).expect("format 23 loads");
-        assert_eq!(b.hash(), w.hash());
+        let mut b = World::from_bytes(&framed(PRE_CHUNK_VERSION, &old)).expect("format 23 loads");
+        assert_same_but_rested(&mut b, &w);
     }
 
     /// A format-22 save (no food groups) loads with everyone half fed.
@@ -1045,8 +1072,8 @@ mod tests {
         let d = payload_of(&w.to_bytes());
         let e = &d.ext;
         let old = postcard::to_allocvec(&(&d.core, &d.air, &d.bodies, (&e.settings, &e.recipe_ids, &e.custom_rules, &e.buildings, &e.generations, &e.wear, &e.nutrition, &e.chunks, &e.facing, &e.burn, &e.seen_hi, &e.journal))).unwrap();
-        let b = World::from_bytes(&framed(PRE_CAVE_VERSION, &old)).expect("format 29 loads");
-        assert_eq!(b.hash(), w.hash());
+        let mut b = World::from_bytes(&framed(PRE_CAVE_VERSION, &old)).expect("format 29 loads");
+        assert_same_but_rested(&mut b, &w);
         assert!(b.agents[0].cave_view().is_none());
         assert_eq!(b.agents.len(), w.agents.len());
     }

@@ -126,9 +126,9 @@ const WATER_POT_DRINK: i32 = 3_500;
 const FIRE_FUEL_START: u32 = 20_000;
 const FIRE_FUEL_PER_WOOD: u32 = 6_000;
 pub const FIRE_FUEL_MAX: u32 = 40_000;
-const FIRE_WARM_RADIUS_MM: i64 = 3_500;
+pub(crate) const FIRE_WARM_RADIUS_MM: i64 = 3_500;
 /// Roof warmth radius beyond the shelter footprint, and the warmth floor it guarantees.
-const SHELTER_EXTRA_MM: i64 = 1_200;
+pub(crate) const SHELTER_EXTRA_MM: i64 = 1_200;
 pub(crate) const SHELTER_WARMTH_FLOOR: i32 = 6_500;
 /// How close the agent must be to use a building / how far it can place one.
 pub const USE_RADIUS_MM: i64 = 3_000;
@@ -247,6 +247,8 @@ impl Inventory {
 pub const SPRINT_MIN_START: i32 = 1_500;
 const SPRINT_DRAIN: i32 = 8;
 const SPRINT_REGEN: i32 = 5;
+/// The same after a day without sleep.
+const TIRED_REGEN: i32 = 3;
 pub const BREAK_TICKS: i32 = 7_200;
 const INFECTION_PCT: u64 = 35;
 /// How often machine hazards are rolled: a minute of play.
@@ -353,6 +355,9 @@ pub struct Agent {
     /// Damaged parts, what last hurt, and traits. Saved after the format-33 payload.
     #[serde(skip)]
     pub body: crate::body::BodyState,
+    /// Time awake, and whether asleep. Saved after the bodies.
+    #[serde(skip)]
+    pub sleep: crate::sleep::SleepState,
     /// Floor contact and lighting at the current world position.
     #[serde(skip)]
     pub(crate) passage: Option<CavePassage>,
@@ -418,6 +423,8 @@ impl Agent {
         }
         let ok = self.nutrition.iter().filter(|&&n| n >= 300).count() as i32;
         let pct = if settings.difficulty.gentle() { 85 + 5 * ok } else { 70 + 10 * ok };
+        // more than two days without sleep wear the body down
+        let pct = if self.sleep.tired() == 2 { pct * 90 / 100 } else { pct };
         MAX_STAT * pct / 100
     }
 }
@@ -621,6 +628,10 @@ pub enum Reject {
     NoCampfire,
     /// Camp is made in the evening, once the light goes.
     TooBright,
+    /// Sleep is for the night, 20:00 to 06:00.
+    NotNight,
+    /// Sleeping needs a shelter or a burning fire close by.
+    NoBed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -706,6 +717,8 @@ pub enum Event {
     Gathered { agent: AgentId, item: ItemKind },
     /// Someone sat down at the evening fire.
     Camped(AgentId),
+    /// Something ended this person's sleep (getting up by choice is not told).
+    Woke(AgentId, crate::sleep::WakeCause),
     /// The goal chosen at camp was reached.
     GoalDone(crate::journal::Goal),
     /// A stone broke off a ledge up here (mm).
@@ -1136,6 +1149,7 @@ impl Agent {
             wear: Vec::new(),
             nutrition: half_fed(),
             seated: None,
+            sleep: Default::default(),
             body: Default::default(),
             passage: None,
         }
@@ -2068,6 +2082,10 @@ impl World {
             }
             return;
         }
+        // whoever does something is up; a sprint key let go is not doing anything
+        if self.agents[idx].is_asleep() && !matches!(c.kind, CommandKind::Sleep { .. } | CommandKind::SetSprint { on: false }) {
+            self.agents[idx].sleep.asleep = false;
+        }
         match &c.kind {
             CommandKind::Join => {}
             CommandKind::MoveTo { x, y } | CommandKind::MoveToFloor { position: crate::cave_terrain::WorldPoint { x_mm: x, y_mm: y, .. } } => {
@@ -2579,6 +2597,11 @@ impl World {
                     self.do_camp(idx);
                 }
             }
+            CommandKind::Sleep { on } => {
+                if human {
+                    self.do_sleep(idx, *on);
+                }
+            }
             CommandKind::SetGoal { goal } => {
                 let goal = *goal;
                 self.set_goal(idx, goal);
@@ -2966,7 +2989,7 @@ impl World {
                         cy -= b.dy as i64 * 500 / 1000;
                         back += 500;
                     }
-                    let need = split_need(&a.inventory, stage as u8);
+                    let need = split_need(&a.inventory, stage as u8) * a.sleep.work_percent() / 100;
                     if dist2(a.x, a.y, cx, cy) > REACH_MM * REACH_MM {
                         if matches!(advance(a, &mut nav, cx, cy), Step::Blocked) {
                             if a.kind == AgentKind::Human {
@@ -3765,6 +3788,7 @@ impl World {
         let aggro = if tick < crate::time::TICKS_PER_DAY || crate::time::daylight_permille(tick) >= 500 { WOLF_DAY_AGGRO_MM } else { WOLF_AGGRO_MM };
         let mut busy = vec![false; idx.len()];
         let mut bites: Vec<usize> = Vec::new();
+        let sheltered: Vec<bool> = self.agents.iter().map(|a| self.sleeps_sheltered(a)).collect();
         for (k, &wi) in idx.iter().enumerate() {
             let w = &mut self.wild[wi as usize];
             if w.species != WildSpecies::Wolf {
@@ -3806,7 +3830,7 @@ impl World {
                 .agents
                 .iter()
                 .enumerate()
-                .filter(|(_, a)| a.kind == AgentKind::Human && a.cave_view().is_none())
+                .filter(|(i, a)| a.kind == AgentKind::Human && a.cave_view().is_none() && !sheltered[*i])
                 .map(|(i, a)| (dist2(a.x, a.y, w.x, w.y), i, a.x, a.y))
                 .min();
             if let Some((d2, ai, ax, ay)) = target.filter(|t| t.0 < aggro * aggro) {
@@ -3960,14 +3984,16 @@ impl World {
                     a.thirst = (a.thirst - 1).max(0);
                 }
                 // out in the rain or snow without cover the cold bites harder
-                let covered = a.cave_view().is_some() || heat.iter().any(|&(hx, hy, r, _)| dist2(hx, hy, a.x, a.y) <= r * r);
+                // (a fire keeps the rain off no one who lies down beside it)
+                let asleep = a.is_asleep();
+                let covered = a.cave_view().is_some() || heat.iter().any(|&(hx, hy, r, fire)| !(fire && asleep) && dist2(hx, hy, a.x, a.y) <= r * r);
                 let gear = a.inventory.gear();
                 let wet = if covered { 0 } else { (match sky { crate::time::Weather::Clear => 0, crate::time::Weather::Rain => 30, crate::time::Weather::Snow => 50 } - gear.dry).max(0) };
                 let worn = gear.warmth;
                 let mut target = ((ambient + worn - wet) * MAX_STAT / 150).clamp(0, MAX_STAT);
                 for &(hx, hy, r, fire) in &heat {
                     if dist2(hx, hy, a.x, a.y) <= r * r {
-                        target = target.max(if fire { MAX_STAT } else { SHELTER_WARMTH_FLOOR });
+                        target = target.max(if fire && asleep { MAX_STAT - wet * MAX_STAT / 150 } else if fire { MAX_STAT } else { SHELTER_WARMTH_FLOOR });
                     }
                 }
                 a.warmth = if a.warmth > target { (a.warmth - a.chill(tick)).max(target) } else { (a.warmth + 3).min(target) };
@@ -4017,7 +4043,7 @@ impl World {
                         a.sprint = false;
                     }
                 } else {
-                    a.stamina = (a.stamina + SPRINT_REGEN).min(MAX_STAT);
+                    a.stamina = (a.stamina + if a.sleep.tired() > 0 { TIRED_REGEN } else { SPRINT_REGEN }).min(MAX_STAT);
                 }
                 if a.broken > 0 {
                     a.broken = (a.broken - heal).max(0);
@@ -4087,6 +4113,11 @@ impl World {
             }
             self.clear_wolves_around(spawn);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reindex_wild(&mut self) {
+        self.wild_index.rebuild(&self.wild);
     }
 
     /// A fresh start must not be a wolf's dinner: predators that were camping where someone respawns
@@ -4963,6 +4994,8 @@ impl World {
         self.run_camp();
         self.run_milestones();
         self.run_journal();
+        // last: every harm of this tick has been done
+        self.run_sleep();
         self.tick += 1;
     }
 
@@ -5040,6 +5073,9 @@ impl World {
                 for byte in postcard::to_allocvec(&a.body).expect("serialize body") {
                     feed(u64::from(byte));
                 }
+            }
+            if a.sleep != Default::default() {
+                feed(0x51EE_0000_0000 | u64::from(a.sleep.awake) << 1 | u64::from(a.sleep.asleep));
             }
             feed(a.stamina as u64 | (a.sprint as u64) << 32);
             feed(a.path.len() as u64 | (a.generation as u64) << 40);

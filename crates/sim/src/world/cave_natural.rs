@@ -724,7 +724,7 @@ impl World {
             u32::from(CAVE_MINE_TICKS) * if blunt { 3 } else { 1 }
         } else {
             ROCK_SWING_TICKS * if blunt { 3 } else { 1 }
-        };
+        } * a.sleep.work_percent() / 100;
         if progress < base - 1 {
             a.task = Task::Dig {
                 tx: x,

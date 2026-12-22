@@ -187,7 +187,7 @@ pub(crate) fn work_cycle(world: &World, a: &alaz_sim::world::Agent, work: Work, 
         }
         (Work::Mine, Task::Split { progress, .. }) => {
             // one blow for each piece that breaks off
-            let need = alaz_sim::world::split_need(&a.inventory, world.perception_level()) as f32;
+            let need = alaz_sim::world::split_need(&a.inventory, world.perception_level()) as f32 * a.sleep.work_percent() as f32 / 100.0;
             ((progress as f32 + alpha) / need).min(1.0) + IMPACT
         }
         (Work::Mine, Task::Dig { progress, .. }) => {
@@ -724,6 +724,8 @@ pub(crate) struct BodyJob {
     pub(crate) floor_height: Option<f32>,
     /// Daylight reaching this body's gallery floor.
     pub(crate) cave_exposure: Option<f32>,
+    /// Lying down, asleep.
+    pub(crate) asleep: bool,
     /// Roll and forward lean of a body that is going somewhere.
     pub(crate) lean: Option<(f32, f32)>,
     pub(crate) heading: f32,
@@ -776,6 +778,21 @@ pub(crate) fn conform_to_ground(verts: &mut [Vertex], seed: u64, x: f32, z: f32)
     }
 }
 
+/// Lays a standing figure on its back, the middle of the body over the spot it stood on.
+fn lie_down(verts: &mut [Vertex], x: f32, z: f32, heading: f32) {
+    let (fx, fz) = (heading.dsin(), heading.dcos());
+    // the back, not the axis of the body, touches the ground
+    const BACK_M: f32 = 0.16;
+    let half = verts.iter().fold(0.0f32, |h, v| h.max(v.pos[1])) * 0.5;
+    for v in verts {
+        let (dx, dz) = (v.pos[0] - x, v.pos[2] - z);
+        let (ahead, up) = (dx * fx + dz * fz, v.pos[1]);
+        // up becomes backward, ahead becomes up
+        let back = half - up - ahead;
+        v.pos = [v.pos[0] + fx * back, (ahead + BACK_M).max(0.01), v.pos[2] + fz * back];
+    }
+}
+
 /// Draws one body: its chips, shadow and figure, then bends the figure to the ground it is on.
 fn push_body(out: &mut Mesh, j: &BodyJob, art: &Art) -> Option<std::ops::Range<u32>> {
     let (x, z, secs) = (j.x, j.z, j.secs);
@@ -788,6 +805,9 @@ fn push_body(out: &mut Mesh, j: &BodyJob, art: &Art) -> Option<std::ops::Range<u
     }
     let body_start = out.len();
     push_creature(out, j.kind, x, z, j.marked, j.pose);
+    if j.asleep {
+        lie_down(&mut out.verts[body_start..], x, z, j.heading);
+    }
     if let (Some(seed), true) = (j.ground, j.depth == 0 && j.lift.is_none()) {
         conform_to_ground(&mut out.verts[body_start..], seed, x, z);
     }

@@ -1,4 +1,5 @@
-//! Fixed global clock. No speed-up: work speed scales with tech/automation instead.
+//! Fixed global clock. No speed-up: work speed scales with tech/automation instead. The one exception is a night
+//! that everyone playing sleeps through (`sleep.rs`): it runs more ticks a second, and skips none.
 
 pub const TICKS_PER_SECOND: u64 = 60;
 /// One in-game day = 24 real minutes.

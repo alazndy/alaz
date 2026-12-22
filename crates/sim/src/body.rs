@@ -163,6 +163,7 @@ impl Agent {
             self.body.last_cause = Some(cause);
         }
         self.health -= amount;
+        self.sleep.startled = true;
     }
 
     /// How long an illness of `ticks` lasts in this body.
@@ -244,13 +245,14 @@ impl Agent {
         }
     }
 
-    /// How long gathering takes, percent.
+    /// How long gathering takes, percent: a lost arm, and too little sleep.
     pub fn work_percent(&self) -> u32 {
-        match self.limb(BodyPart::Arm) {
+        let arms = match self.limb(BodyPart::Arm) {
             Some(PartState::Fitted) => 110,
             Some(_) => 130,
             None => 100,
-        }
+        };
+        arms * self.sleep.work_percent() / 100
     }
 
     /// Fit a wooden leg or hook hand to a lost limb; false if there is none to fit.

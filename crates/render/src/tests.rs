@@ -595,6 +595,7 @@ mod mesh_hashes {
                     lift: if i % 11 == 0 { Some(0.4) } else { None },
                     floor_height: None,
                     cave_exposure: None,
+                    asleep: false,
                     lean: Some((0.1, 0.05)),
                     heading: pose.heading,
                     depth: (i % 3) as u8 * (i % 2) as u8,
@@ -605,6 +606,27 @@ mod mesh_hashes {
                 }
             })
             .collect()
+    }
+
+    /// A sleeper lies flat and centred on the spot where they stood, whichever way they face.
+    #[test]
+    fn a_sleeper_lies_flat() {
+        let (art, _) = sprites::build();
+        for heading in [0.0, 1.1, 2.7, 4.4] {
+            let mut j = crowd_jobs(1, 0, false).remove(0);
+            (j.lift, j.lean, j.depth, j.heading, j.asleep) = (None, None, 0, heading, true);
+            j.pose = Pose { heading, evo: 8.0, ..Pose::idle(3.0) };
+            j.is_me = true;
+            let (m, me) = build_bodies(&[j], &art, [0.0; 3]);
+            let me = me.unwrap();
+            let body = &m[me.start as usize..me.end as usize];
+            let span = |f: &dyn Fn(&Vertex) -> f32| body.iter().map(f).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            let (s, c) = heading.sin_cos();
+            let (low, high) = span(&|v| v.pos[1]);
+            let (feet, head) = span(&|v| (v.pos[0] - 5.0) * s + (v.pos[2] - 9.0) * c);
+            assert!(low >= 0.0 && high < 0.6, "height {low}..{high}");
+            assert!(head - feet > 1.3 && (head + feet).abs() < 0.2, "length {feet}..{head}");
+        }
     }
 
     /// A crowd built on several threads is the same bytes as one built a body at a time.
