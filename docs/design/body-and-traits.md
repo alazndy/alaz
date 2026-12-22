@@ -154,3 +154,47 @@ Durum: **yapıldı** (2026-12-22, `feat/body-2a`). Oynanarak denenmedi.
 ## Doğrulama
 - Her yol için sim testi: atelli kırık hiç kaybettirmez, atelsiz bazen kaybettirir, Forgiving hiç.
 - Aynı seed aynı sonuç. Kayıt gidiş dönüşü.
+
+---
+
+# Aşama 2b: göz, kulak ve portre izleri
+
+Durum: **onay bekliyor**. Kod yok.
+
+## Kayıp ve etkiler (yalnız Realistic)
+- Yeni kayıp yolu yok: iltihap artık göz ve kulağı da işaretleyebilir. Aynı %30 risk ve aynı tedavi.
+- Aşama 3'teki kazan patlaması kulağı, kimyasal zehirlenme gözü de tehlikeye atar.
+- En çok bir göz ve bir kulak. Tam körlük ve tam sağırlık yok.
+
+| Kayıp | Etki | Araç | Araçla |
+|---|---|---|---|
+| Göz | o taraftaki ekran kenarı kararır; av atışı menzili %25 kısa | Tek gözlük (mevcut `Lens` takılır) | kararma yarıya, menzil %10 kısa |
+| Kulak | o taraftan gelen ses %30, genel ses %80 | Kulak borusu (yeni: 1 bakır külçe; `bronzework`) | o taraf %70, genel %100 |
+
+"Derinlik azalır" kararını av menzili olarak yorumladım. Kamera yukarıdan baktığı için ayrı bir derinlik efekti önermiyorum.
+
+## Portre
+Göz bandı ya da tek gözlük, kulak yarası, kanca el ve tahta bacak portrede çizilir. Kurt ısırığı ya da darbeyle yaralanan kişide yara izi ölene kadar kalmaz; bu iş kapsam dışı (yeni kayıt bilgisi ister).
+
+# Aşama 3: çağa bağlı ölüm nedenleri
+
+Durum: **onay bekliyor**. Kod yok.
+
+| Neden | Ne zaman | Etki | Korunma |
+|---|---|---|---|
+| Göçük (`Collapse`) | derin mağara katında tavandan taş düşerken %10 | 4000 hasar, bacak kırığı | çelik miğfer (hasarı azaltır), sığ katta kal |
+| Kazan patlaması (`Explosion`) | buhar altındaki kazanın 3 m yakınında, her oyun dakikasında 1/200 | 3000 hasar, kulak tehlikede | uzak dur |
+| Elektrik (`Shock`) | yağmurda, akım altındaki makinenin 1,5 m yakınında, her oyun dakikasında 1/50 | 2000 hasar | yağmurda dokunma |
+| Kimyasal (`Chemical`) | çalışan rafinerinin 2 m yakınında, her oyun dakikasında 1/50 | 500 hasar ve hastalık, göz tehlikede | uzak dur, sabun |
+
+- Creative'de hiçbiri olmaz. Forgiving'de hasar vardır, uzuv ya da duyu kaybı yoktur.
+- Makine patlayınca bina yok olmaz.
+- Şanslar `rng::hash2` ile hesaplanır.
+
+## İskelet (onaydan sonra ilk adım)
+- `Cause` sonuna `Collapse`, `Explosion`, `Shock`, `Chemical`.
+- `ItemKind` sonuna `EarTrumpet`.
+- Takılı tek gözlük ve kulak borusu `PartState::Fitted` olur.
+- Kayıt 35'ten 36'ya, `PROTOCOL` 8'den 9'a. `testdata/` içine 35 biçimli örnek kayıt konur.
+
+Sıra: önce 2b, sonra 3.
