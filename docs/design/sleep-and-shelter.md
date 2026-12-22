@@ -1,6 +1,6 @@
 # Uyku ve barınak
 
-Durum: **onay bekliyor**. Kod yok.
+Durum: **onaylandı (2026-12-22)**. Açıkta uyku yok; tablodaki sayılar kullanılır.
 
 ## Yol haritası (kullanıcı kararı, 2026-12-22)
 1. Uyku ve barınağın amacı (bu belge)
@@ -45,7 +45,3 @@ Barınağın amacı böylece: tam dinlenme ve güvenli gece.
 
 ## Görüntü
 Uyuyan kişi yatar. Ekran hafif kararır, saat hızla ilerler.
-
-## Açık sorular
-1. Tablolardaki süre ve cezalar uygun mu?
-2. Açıkta uyumak hiç olmasın mı, yoksa riskli ve az dinlendiren bir seçenek mi olsun? Önerim: hiç olmasın.
