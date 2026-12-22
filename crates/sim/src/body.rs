@@ -24,6 +24,10 @@ pub enum Cause {
     Heat,
     Snake,
     PoisonPlant,
+    Collapse,
+    Explosion,
+    Shock,
+    Chemical,
 }
 
 /// A paired body part: the value is the index into `BodyState::parts`.
@@ -90,6 +94,14 @@ impl BodyState {
     /// Medicine clears a fester.
     pub fn treat(&mut self) {
         self.replace(PartState::Injured, PartState::Sound);
+    }
+
+    /// Put one side of a part at stake until its fever is treated; a part already gone is safe.
+    pub fn endanger(&mut self, part: BodyPart, side: usize) {
+        let pair = &mut self.parts[part as usize];
+        if !pair.iter().any(|s| matches!(s, PartState::Lost | PartState::Fitted)) && pair[side & 1] == PartState::Sound {
+            pair[side & 1] = PartState::Injured;
+        }
     }
 
     /// A wound turns bad: a sound part is at stake until it is treated.
@@ -280,4 +292,9 @@ pub fn gather_hazard(seed: u64, agent: AgentId, tick: u64, node: NodeKind, seaso
         _ => return None,
     };
     hash2(seed ^ 0x5AA4E, agent.0 as i32, tick as i32).is_multiple_of(100).then_some(cause)
+}
+
+/// A rockfall deep in a cave is one time in ten a cave-in.
+pub fn collapses(depth: u8, salt: u64) -> bool {
+    depth >= 2 && (salt / 2).is_multiple_of(10)
 }

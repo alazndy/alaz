@@ -1,6 +1,7 @@
 use crate::agents::{AgentKind, RouteStep};
 use crate::body::{BodyPart, Cause};
 use crate::buildings::{Requirement, Building, BuildingKind, Job};
+use crate::rng::hash2;
 use crate::command::{AgentId, Command, CommandKind, NodeId};
 use crate::nav::{advance, walk_free, Free, Nav, Obstacles, Step, PATHS_PER_TICK};
 use crate::map::{ItemKind, Map, NodeKind, Terrain, MAP_H, MAP_W, MAX_MAP_SIDE, MIN_MAP_SIDE, TILE_MM};
@@ -248,6 +249,8 @@ const SPRINT_DRAIN: i32 = 8;
 const SPRINT_REGEN: i32 = 5;
 pub const BREAK_TICKS: i32 = 7_200;
 const INFECTION_PCT: u64 = 35;
+/// How often machine hazards are rolled: a minute of play.
+const HAZARD_EVERY: u64 = 60 * crate::time::TICKS_PER_SECOND;
 /// Heatstroke: this warm (tenths of a degree) or warmer, with less water than this.
 const HEAT_AMBIENT_X10: i32 = 250;
 const HEAT_THIRST: i32 = 2_000;
@@ -631,7 +634,12 @@ pub enum Event {
     Poisoned(AgentId),
     /// The sun is wearing a thirsty person down (told every ten seconds).
     Overheating(AgentId),
-    /// An untreated break or fester cost an arm or a leg.
+    /// A cave-in, a burst boiler, a shock, fumes.
+    CaveIn(AgentId),
+    Exploded(AgentId),
+    Shocked(AgentId),
+    Fumes(AgentId),
+    /// An untreated break or fester cost a part.
     LimbLost(AgentId, crate::body::BodyPart),
     Rejected(AgentId, Reject),
     JobDone { building: u32 },
@@ -3835,6 +3843,46 @@ impl World {
         }
     }
 
+    /// Once a game minute of the machine ages: boilers burst, wet live machines shock, refineries fume.
+    pub(crate) fn run_hazards(&mut self) {
+        if self.tick == 0 || !self.tick.is_multiple_of(HAZARD_EVERY) || self.settings.difficulty == Difficulty::Creative {
+            return;
+        }
+        let (seed, tick) = (self.seed, self.tick);
+        let risky = self.settings.difficulty == Difficulty::Realistic;
+        let rain = self.weather() == crate::time::Weather::Rain;
+        let live = if rain { self.electric_state().0 } else { Vec::new() };
+        let burst: Vec<bool> = self.buildings.iter().enumerate().map(|(i, b)| b.steaming() && hash2(seed ^ 0xB015, i as i32, tick as i32) % 200 == 0).collect();
+        for a in self.agents.iter_mut().filter(|a| a.kind == AgentKind::Human && a.health > 0 && a.cave_view().is_none()) {
+            let near = |b: &Building, mm: i64| dist2(a.x, a.y, b.x, b.y) <= mm * mm;
+            let exploded = self.buildings.iter().zip(&burst).any(|(b, on)| *on && near(b, 3_000));
+            let wet_wire = self.buildings.iter().zip(&live).any(|(b, on)| *on && b.kind != BuildingKind::Pole && near(b, 1_500));
+            let fuming = self.buildings.iter().any(|b| b.kind == BuildingKind::Refinery && b.job.is_some() && near(b, 2_000));
+            let id = a.id.0 as i32;
+            let roll = move |tag: u64| hash2(seed ^ tag, id, tick as i32);
+            let mut strike = |a: &mut Agent, cause, harm, part: Option<BodyPart>, event: fn(AgentId) -> Event| {
+                a.hurt(harm, cause);
+                // the fever is the time left to treat the eye or ear
+                if let Some(part) = part {
+                    a.sick = a.sick.max(a.sickness(3_600));
+                    if risky {
+                        a.body.endanger(part, roll(0xE7E) as usize);
+                    }
+                }
+                self.events.push(event(a.id));
+            };
+            if exploded {
+                strike(a, Cause::Explosion, 3_000, Some(BodyPart::Ear), Event::Exploded);
+            }
+            if wet_wire && roll(0x2A9).is_multiple_of(50) {
+                strike(a, Cause::Shock, 2_000, None, Event::Shocked);
+            }
+            if fuming && roll(0xF03E).is_multiple_of(50) {
+                strike(a, Cause::Chemical, 500, Some(BodyPart::Eye), Event::Fumes);
+            }
+        }
+    }
+
     fn run_needs(&mut self) {
         if self.settings.difficulty == Difficulty::Creative {
             // the sandbox: nothing wears a person down, and nothing kills them
@@ -4898,6 +4946,7 @@ impl World {
         self.run_routes();
         self.run_buildings();
         self.run_wildlife();
+        self.run_hazards();
         self.run_needs();
         self.run_surface();
         self.run_currents();

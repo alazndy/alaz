@@ -409,6 +409,10 @@ pub fn death_text(cause: Cause) -> &'static str {
         Cause::Heat => "Sıcak çarpmasından öldün.",
         Cause::Snake => "Yılan zehrinden öldün.",
         Cause::PoisonPlant => "Zehirli bitkiden öldün.",
+        Cause::Collapse => "Göçük altında kaldın.",
+        Cause::Explosion => "Kazan patlamasında öldün.",
+        Cause::Shock => "Elektrik çarpmasından öldün.",
+        Cause::Chemical => "Kimyasal zehirlenmeden öldün.",
     }
 }
 
@@ -442,6 +446,11 @@ pub fn event_hint(e: &Event, w: &World, me: AgentId) -> Option<String> {
             let risk = if w.settings.difficulty == Difficulty::Realistic { " Şifalı ot, alkol ya da sabun kullanmazsan bir uzvunu, gözünü ya da kulağını kaybedebilirsin." } else { "" };
             format!("Yaran iltihaplandı, ateşin çıktı. Şifalı ot çiğne, ateşin başında dinlen. Bir dahaki sefere yarayı sar.{risk}")
         }
+        Event::CaveIn(a) if *a == me => "Göçük! Tavan üstüne çöktü. Derin katlar tehlikelidir; miğfer darbeyi azaltır.".into(),
+        Event::Exploded(a) if *a == me => "Kazan patladı! Kulağın çınlıyor. Kazanın dibinde durma.".into(),
+        Event::Shocked(a) if *a == me => "Elektrik çarptı! Yağmurda çalışan makinelerden uzak dur.".into(),
+        Event::Fumes(a) if *a == me => "Rafineri dumanı gözünü yaktı, hastalandın. Sabunla yıkan ya da ot çiğne.".into(),
+        Event::CaveIn(_) | Event::Exploded(_) | Event::Shocked(_) | Event::Fumes(_) => return None,
         Event::LimbLost(a, part) if *a == me => match part {
             BodyPart::Leg => "Bacağını kaybettin. Değnek yürümeni kolaylaştırır; tahta bacakla yeniden koşarsın.".into(),
             BodyPart::Arm => "Kolunu kaybettin. Yarı yük taşır, yavaş toplarsın. Kanca el bir kısmını geri verir.".into(),

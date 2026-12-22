@@ -375,3 +375,77 @@ fn a_lost_eye_shortens_the_throw_and_the_aids_fit_eye_and_ear() {
     assert_eq!(w.agents[0].side_lost(BodyPart::Eye), Some((0, true)));
     assert_eq!(w.agents[0].side_lost(BodyPart::Ear), Some((1, true)));
 }
+
+use crate::buildings::{Building, BuildingKind, Job};
+
+/// A person beside one machine, and the share of game minutes in which `cause` strikes.
+fn strikes(w: &mut World, ticks: impl Fn(u64) -> bool, cause: Cause) -> usize {
+    (1..)
+        .map(|i| i * 3_600)
+        .filter(|&t| ticks(t))
+        .take(4_000)
+        .filter(|&t| {
+            w.tick = t;
+            w.agents[0].health = MAX_STAT;
+            w.agents[0].body = BodyState::default();
+            w.run_hazards();
+            w.agents[0].body.last_cause == Some(cause)
+        })
+        .count()
+}
+
+fn beside(kind: BuildingKind, mm: i64) -> World {
+    let mut w = person();
+    w.settings.difficulty = Difficulty::Realistic;
+    let (x, y) = (w.agents[0].x, w.agents[0].y);
+    let mut b = Building::new(kind, x + mm, y);
+    b.job = Some(Job { recipe: 0, remaining: 600 });
+    b.temp = 200;
+    w.buildings.push(b);
+    w
+}
+
+#[test]
+fn a_boiler_under_steam_may_burst_and_takes_an_ear() {
+    let mut w = beside(BuildingKind::Boiler, 2_000);
+    let n = strikes(&mut w, |_| true, Cause::Explosion);
+    assert!((5..60).contains(&n), "{n}");
+    assert_eq!(strikes(&mut beside(BuildingKind::Boiler, 8_000), |_| true, Cause::Explosion), 0);
+    w.settings.difficulty = Difficulty::Creative;
+    assert_eq!(strikes(&mut w, |_| true, Cause::Explosion), 0);
+}
+
+#[test]
+fn a_working_refinery_fumes_and_an_eye_is_at_stake() {
+    let mut w = beside(BuildingKind::Refinery, 1_000);
+    let n = strikes(&mut w, |_| true, Cause::Chemical);
+    assert!((40..140).contains(&n), "{n}");
+    let hit = (1..).map(|i| i * 3_600).find(|&t| {
+        w.tick = t;
+        w.agents[0].body = BodyState::default();
+        w.run_hazards();
+        w.agents[0].body.last_cause.is_some()
+    });
+    assert!(hit.is_some());
+    assert!(w.agents[0].body.parts[BodyPart::Eye as usize].contains(&PartState::Injured));
+    assert!(w.agents[0].sick > 0, "there is time to treat it");
+}
+
+#[test]
+fn a_live_machine_shocks_only_in_the_rain() {
+    let mut w = beside(BuildingKind::ElectricMotor, 1_000);
+    let (x, y) = (w.agents[0].x, w.agents[0].y);
+    w.buildings.push(Building::new(BuildingKind::Dynamo, x, y + 2_500));
+    w.buildings.push(Building::new(BuildingKind::Windmill, x, y + 5_500));
+    let (seed, days) = (w.seed, w.settings.season_days as u64);
+    let rain = move |t| crate::time::weather(seed, t, days) == crate::time::Weather::Rain;
+    assert!(strikes(&mut w, rain, Cause::Shock) > 0);
+    assert_eq!(strikes(&mut w, move |t| !rain(t), Cause::Shock), 0);
+}
+
+#[test]
+fn a_deep_rockfall_is_sometimes_a_cave_in() {
+    use crate::body::collapses;
+    assert_eq!((0..1_000).filter(|&s| collapses(1, s)).count(), 0);
+    assert_eq!((0..1_000).filter(|&s| collapses(2, s)).count(), 100);
+}

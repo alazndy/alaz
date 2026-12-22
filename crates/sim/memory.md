@@ -1,7 +1,7 @@
 # sim: deterministic simulation core
 
 ## Status
-33 source files. Save format 35. `PROTOCOL` is 8.
+33 source files. Save format 36. `PROTOCOL` is 9.
 
 ## Decisions
 - Every new `ItemKind` needs a new `FORMAT_VERSION`: the state hash covers every item slot. Keep a fixture from the old build in `testdata/`.
@@ -9,7 +9,7 @@
 - Worlds above the eager line (4096 x 4096 tiles) are made in chunks; lowering the line breaks old saves and needs a new seed tag.
 
 ## Open work
-- Body and traits (`docs/design/body-and-traits.md`): 1a, 1b and 2a done (death causes, breaks, random traits, heat, snake, bad berry, permanent arm and leg loss in Realistic, three aids). 2b (eyes, ears, portrait scars) is not started. Balance numbers not measured by play.
+- Body and traits (`docs/design/body-and-traits.md`): All phases done (1a, 1b, 2a, 2b, 3). None of them is playtested. Balance numbers not measured by play.
 - Not checked: that no other file uses floats in simulation paths (counted by name only).
 
 ## Change log

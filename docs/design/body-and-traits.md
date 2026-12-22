@@ -159,7 +159,7 @@ Durum: **yapıldı** (2026-12-22, `feat/body-2a`). Oynanarak denenmedi.
 
 # Aşama 2b: göz, kulak ve portre izleri
 
-Durum: **onay bekliyor**. Kod yok.
+Durum: **yapıldı** (2026-12-22). Ekranda ve sesle denenmedi. Portre yalnız yüz ve omuz gösterdiği için kanca el ve tahta bacak portrede çizilmedi.
 
 ## Kayıp ve etkiler (yalnız Realistic)
 - Yeni kayıp yolu yok: iltihap artık göz ve kulağı da işaretleyebilir. Aynı %30 risk ve aynı tedavi.
@@ -178,7 +178,7 @@ Göz bandı ya da tek gözlük, kulak yarası, kanca el ve tahta bacak portrede 
 
 # Aşama 3: çağa bağlı ölüm nedenleri
 
-Durum: **onay bekliyor**. Kod yok.
+Durum: **yapıldı** (2026-12-22). Oynanarak denenmedi. "Her oyun dakikasında" yerine **her gerçek oynama dakikasında** bir kez zar atılır: oyun dakikası 1 saniyedir ve bu sıklık oynanamaz olurdu.
 
 | Neden | Ne zaman | Etki | Korunma |
 |---|---|---|---|
