@@ -41,8 +41,12 @@ pub enum PartState {
     Sound,
     Injured,
     Broken,
-    /// Not produced before phase 2, and never in Forgiving.
+    /// Gone for this life. Realistic only.
     Lost,
+    /// A broken bone held by a splint: it knits with no risk.
+    Splinted,
+    /// Lost, with a wooden leg or hook hand fitted.
+    Fitted,
 }
 
 /// Everything save format 34 adds for one agent.
@@ -119,6 +123,16 @@ impl Agent {
         };
         self.hurt(harm, cause);
         self.sick = self.sick.max(self.sickness(sick));
+    }
+
+    /// A break that knit bare, or a festering limb whose fever ran out untreated: it may be lost.
+    pub(crate) fn risk_loss(&mut self, _part: BodyPart, _side: usize, _seed: u64, _tick: u64) -> bool {
+        todo!("phase 2a: awaits design approval")
+    }
+
+    /// Fit a wooden leg or hook hand to a lost limb; false if there is none to fit.
+    pub fn fit(&mut self, _part: BodyPart) -> bool {
+        todo!("phase 2a: awaits design approval")
     }
 
     /// Break a bone. Only people break arms; a worker's break is always a leg.

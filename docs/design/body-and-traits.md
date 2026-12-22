@@ -105,3 +105,52 @@ Her ölümde aşağıdaki listeden **bir** özellik rastgele çekilir. İyi ve k
 ## Açık sorular
 1. Planda "Forgiving geçici, Realistic kalıcı" yazıyor. Kalıcı uzuv kaybı Aşama 2'de olduğu için bunu **özelliklerin solması** olarak yorumladım. Doğru mu?
 2. Tablolardaki sayılar uygun mu? Hepsi sonradan ayarlanabilir.
+
+---
+
+# Aşama 2a: kalıcı kol ve bacak kaybı
+
+Durum: **onay bekliyor**. Yalnız iskelet var (`body.rs`: iki yeni `PartState`, iki boş fonksiyon).
+
+## Verilmiş kararlar
+- Yalnız Realistic. Forgiving ve Creative'de kayıp yok.
+- Kayıp, tedavisiz kalınca olur.
+- Ölünce yeni beden sağlam doğar.
+- Bu teslimde kol ve bacak. Göz, kulak ve portre izleri 2b'de.
+
+## Kayıp ne zaman olur
+| Durum | Önleme | Risk |
+|---|---|---|
+| Kırık atelsiz kaynadı | Atel bağla (`Splinted`) | %30 |
+| Yara iltihaplandı: rastgele bir uzuv işaretlenir (`Injured`), ateş tedavisiz geçti | Şifalı ot, alkol ya da sabun | %30 |
+
+- Risk doğunca oyuncu uyarılır: "Kırık bacağın atelsiz; sakat kalabilirsin."
+- Bir kişi en çok bir kol ve bir bacak kaybeder. Oyun her zaman oynanabilir kalır.
+- İşçi hayvanlar ve botlar kaybetmez.
+
+## Etkiler ve araçlar
+| Kayıp | Araçsız | Değnek | Tahta bacak / kanca el |
+|---|---|---|---|
+| Bacak | hız %45, koşu ve zıplama yok | hız %70, koşu yok | hız %90, koşu var |
+| Kol | yük yarı, toplama %30 yavaş | işe yaramaz | yük %20 az, toplama %10 yavaş |
+
+| Eşya | Tarif | Kullanım |
+|---|---|---|
+| Değnek | 2 dal, 1 lif; elde | çantada durması yeter |
+| Tahta bacak | 2 tahta, 1 deri; `tanning` | takılır ve tükenir (`Fitted`) |
+| Kanca el | 1 bakır külçe, 1 deri; `tanning` | takılır ve tükenir (`Fitted`) |
+
+## Kayıt ve ağ
+- Kayıt biçimi 34 kalır. Yeni durumlar listenin sonuna eklendi, yeni alan yok.
+- Üç yeni eşya `ItemKind` sonuna eklenir. Eski sürümler yeni kaydı okuyamaz.
+- `PROTOCOL` 7'den 8'e çıkar.
+
+## Uygulama sırası
+1. Atel `Splinted` yapar; kayıp riski ve etkileri.
+2. İltihap işareti ve tedaviyle silinmesi.
+3. Üç eşya, tarifler, takma.
+4. Uyarılar, sağlık göstergesi, `hud.rs` metinleri.
+
+## Doğrulama
+- Her yol için sim testi: atelli kırık hiç kaybettirmez, atelsiz bazen kaybettirir, Forgiving hiç.
+- Aynı seed aynı sonuç. Kayıt gidiş dönüşü.
